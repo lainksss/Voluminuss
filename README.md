@@ -56,7 +56,7 @@ Private builds require GitHub CLI installed in its standard location and an auth
 
 ## Publishing
 
-Follow the [release checklist](docs/releases.md) to prepare a stable version and push a protected tag. The workflow builds the installer and portable executable, verifies SHA-256 checksums and publishes through a GitHub draft.
+Follow the [release checklist](docs/releases.md) to prepare a stable version and push a stable tag. The workflow builds the installer and portable executable, verifies SHA-256 checksums and publishes through a GitHub draft.
 
 ## Development
 

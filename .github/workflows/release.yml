@@ -1,13 +1,22 @@
 name: Windows release
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag (e.g. v0.2.0)
+        required: true
+        type: string
   push:
     tags: ['v*']
 
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 defaults:
@@ -16,25 +25,34 @@ defaults:
 
 jobs:
   build:
-    if: github.event.created && !github.event.deleted
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && !github.event.deleted)
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
     runs-on: windows-2022
     timeout-minutes: 30
     env:
       PRIVATE_REPO: ${{ github.event.repository.private }}
     steps:
-      - name: Require a protected stable tag
+      - name: Validate stable tag
         run: |
-          if ($env:GITHUB_REF_PROTECTED -ne 'true') { throw 'Protect release tags with a repository ruleset.' }
-          if ($env:GITHUB_REF_NAME -cnotmatch '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
+          if ($env:RELEASE_TAG -cnotmatch '\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
             throw 'Invalid stable tag.'
           }
           if ($env:PRIVATE_REPO -notin 'true','false') { throw 'Unknown repository visibility.' }
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ format('refs/tags/{0}', env.RELEASE_TAG) }}
           persist-credentials: false
+      - name: Record the exact commit being built
+        id: revision
+        run: |
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -or $sha -notmatch '^[a-f0-9]{40}([a-f0-9]{24})?$') { throw 'Invalid checkout.' }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $sha -ne $env:GITHUB_SHA) { throw 'Tag changed before build.' }
+          "commit=$sha" >> $env:GITHUB_OUTPUT
       - run: rustup default stable
       - run: rustup component add rustfmt clippy
-      - run: ./scripts/release.ps1 -Tag $env:GITHUB_REF_NAME -ValidateOnly
+      - run: ./scripts/release.ps1 -Tag $env:RELEASE_TAG -ValidateOnly
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -49,9 +67,9 @@ jobs:
       - name: Test installation, upgrade and removal
         run: |
           ./scripts/package.ps1 -SmokeTest -PublicReleases:($env:PRIVATE_REPO -eq 'false')
-          ./scripts/test-installer.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+          ./scripts/test-installer.ps1 -Version $env:RELEASE_TAG.Substring(1)
       - name: Package Windows x64
-        run: ./scripts/release.ps1 -Tag $env:GITHUB_REF_NAME -PublicReleases:($env:PRIVATE_REPO -eq 'false')
+        run: ./scripts/release.ps1 -Tag $env:RELEASE_TAG -PublicReleases:($env:PRIVATE_REPO -eq 'false')
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-x64
@@ -73,11 +91,12 @@ jobs:
       - name: Verify files, create a draft and publish only verified assets
         working-directory: release
         env:
+          BUILT_SHA: ${{ needs.build.outputs.commit }}
           GH_TOKEN: ${{ github.token }}
           PRIVATE_REPO: ${{ github.event.repository.private }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = $env:GITHUB_REF_NAME
+          $tag = $env:RELEASE_TAG
           $version = $tag.Substring(1)
           $files = @("Voluminuss-$version-x64-Setup.exe", 'Voluminuss-Setup.exe', "Voluminuss-$version-x64-Portable.exe")
           $manifest = 'SHA256SUMS.txt'
@@ -98,7 +117,7 @@ jobs:
           $info = Invoke-RestMethod -Headers $headers -Uri $api
           if ($info.private.ToString() -ne $env:PRIVATE_REPO) { throw 'Repository visibility changed. Rebuild.' }
           $commit = Invoke-RestMethod -Headers $headers -Uri "$api/commits/$tag"
-          if ($commit.sha -ne $env:GITHUB_SHA) { throw 'Tag changed after build.' }
+          if ($commit.sha -ne $env:BUILT_SHA) { throw 'Tag changed after build.' }
           $page = 1
           do {
             $entries = Invoke-RestMethod -Headers $headers -Uri "$api/releases?per_page=100&page=$page"
