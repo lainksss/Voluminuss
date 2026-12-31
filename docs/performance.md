@@ -12,7 +12,7 @@
 | Executable size | 1–3 MB | 5 MB |
 | Installed files | 3–5 MB | 10 MB |
 
-These are goals. The measurements below use binary KiB and MiB. No installer is available to measure yet.
+These are goals. The measurements below use binary KiB and MiB. Measure the installer separately from the installed application and uninstaller.
 
 ## Build and runtime choices
 

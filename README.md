@@ -4,7 +4,13 @@ A native Windows 11 x64 volume mixer that lives in the notification area. Adjust
 
 **AI-assisted development.** OpenAI Codex assists with implementation, testing and documentation. Mixing runs locally through Windows Core Audio. The application does not use an AI service, collect telemetry or require a network connection.
 
-## Run
+## Install
+
+Run `Voluminuss-<version>-x64-Setup.exe` for the current Windows user. Choose the folder and whether to launch at sign-in (checked by default). Quit a portable copy and disable its sign-in option before switching to the installed version. Run a newer installer to upgrade. Remove Voluminuss from Windows Settings → Apps → Installed apps. Keep your preferences or explicitly delete them.
+
+See the [packaging guide](docs/installer.md) to build the installer and SHA-256 file.
+
+## Run without installing
 
 Build with stable Rust, Visual Studio C++ Build Tools and a Windows SDK.
 
@@ -13,7 +19,7 @@ cargo build --release --locked
 .\target\release\voluminuss.exe
 ```
 
-Only `voluminuss.exe` is needed from the build directory. The translation strings are embedded. Preferences are created on demand under `%LOCALAPPDATA%\Voluminuss`. An installer is still pending.
+Only `voluminuss.exe` is needed from the build directory. The translation strings are embedded. Preferences are created on demand under `%LOCALAPPDATA%\Voluminuss`.
 
 ## Use the mixer
 

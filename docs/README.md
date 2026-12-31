@@ -13,6 +13,7 @@ Use the [project README](../README.md) for installation prerequisites and contro
 | [Preferences and names](preferences.md) | [prefs.rs](../src/ui/prefs.rs) and [rename.rs](../src/ui/rename.rs) | How do aliases survive session changes? |
 | [Localization](localization.md) | [English](../locales/en.txt) and [French](../locales/fr.txt) | How do I add a translated label? |
 | [Build, diagnostics and tests](development.md) | [Cargo.toml](../Cargo.toml), [app.rs](../src/app.rs) and [command.rs](../src/command.rs) | How can I reproduce a problem and check a change? |
+| [Installation](installer.md) | [setup.iss](../installer/setup.iss) | How are per-user installation, upgrades and removal tested? |
 | [Resource use](performance.md) | [measure.ps1](../scripts/measure.ps1) | What was measured and how do I repeat it? |
 
-The installer, GitHub release workflow and update checks are future work. The current build is a standalone executable.
+The GitHub release workflow and update checks are future work.

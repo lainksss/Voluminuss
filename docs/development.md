@@ -53,4 +53,4 @@ Writes affect Windows immediately and survive process exit. For manual checks us
 - Check external volume changes, partial device-switch failures and hot-plug behavior.
 - Rename two sessions of one executable, hide and restore them, then restart.
 - Check both layouts, both languages, keyboard navigation and multiple DPI settings.
-- Repeat the [resource protocol](performance.md). Record the commit and any missing scenarios. Installer, upgrade and release validation are pending implementation.
+- Repeat the [resource protocol](performance.md). Record the commit and any missing scenarios. Run the [installer checks](installer.md) for packaging changes.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a per-user Windows installer with optional launch at sign-in and preference retention.
+
 - Add a bilingual settings panel, optional launch at sign-in, theme and percentage controls, keyboard steps and independent group aliases.
 
 - Reduce release size, coalesce pending audio events and skip redundant slider writes and pointer repaints.
