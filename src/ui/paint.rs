@@ -28,7 +28,7 @@ impl Drop for Icon {
     }
 }
 
-fn dark() -> bool {
+pub(super) fn dark() -> bool {
     let mut light = 1u32;
     // SAFETY: The destination holds one DWORD. Default to light on failure.
     unsafe {
@@ -68,7 +68,7 @@ pub(super) fn draw(h: HWND, p: &Panel) {
 fn render(dc: HDC, p: &Panel) {
     // SAFETY: The caller owns a compatible memory DC with a selected bitmap.
     unsafe {
-        let (bg, fg, sub, line, card, accent, rail) = if dark() {
+        let (bg, fg, sub, line, card, accent, rail) = if p.dark {
             (
                 0x222222, 0xffffff, 0xcccccc, 0x414141, 0x303030, 0xc4e45e, 0x858585,
             )
@@ -273,7 +273,9 @@ fn render(dc: HDC, p: &Panel) {
             if slot > 0 {
                 let name = rename::label(p, index);
                 let (ix, iy) = if t.vertical { (x, 174) } else { (31, y - 8) };
-                let icon = p.icons[index].0;
+                let icon = p.icons[index]
+                    .get_or_init(|| Icon::load(&p.channels[index].path))
+                    .0;
                 if icon.is_null() {
                     text(ix - 14, iy - 14, 28, 28, "\u{e770}", 4, accent, DT_CENTER)
                 } else {

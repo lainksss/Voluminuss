@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reduce release size, coalesce pending audio events and skip redundant slider writes and pointer repaints.
+- Load executable icons on first display and release panel buffers on dismissal.
+- Document each subsystem and add an optional Windows resource measurement script.
+
 - Open a native mixer from the notification area and select the default output.
 - Adjust master and session levels in horizontal and vertical layouts.
 - Hide and restore applications independently of their volume or mute state.

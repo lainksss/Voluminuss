@@ -1,0 +1,36 @@
+# Preferences, identity and renaming
+
+[Technical guide](README.md) · [Audio](audio.md)
+
+## Local file
+
+[prefs.rs](../src/ui/prefs.rs) reads `%LOCALAPPDATA%\Voluminuss\panel.txt`. A missing or unreadable file uses defaults. A save creates the directory if needed, writes a sibling temporary file and renames it over the destination. A failed save shows an error. The current in-memory selection can then differ from the next launch.
+
+The format is UTF-8 with one record per line. In the table, `TAB` denotes a literal tab character.
+
+| Record | Purpose |
+| --- | --- |
+| `horizontal` or `vertical` | Slider orientation |
+| `en` or `fr` | Explicit language, omitted when following the system |
+| `size width height` | Custom logical dimensions, omitted for compact mode |
+| `position x y` | Signed top-left desktop coordinates |
+| `hide application` | Visibility shared by an executable's sessions |
+| `alias key TAB label` | Custom output or session name |
+| `binding application TAB slot TAB logical TAB instance` | Session matching data for an application with a custom name |
+
+The file can contain local paths, Windows identifiers and user-entered labels. Redact those fields before sharing a bug report. Changing a volume or mute flag does not write this file.
+
+## How names are matched
+
+1. An output alias uses `output:` followed by the endpoint ID. Two devices with identical display names can have different aliases.
+2. An application is grouped by lowercased executable path. The channel label is the fallback when the path is unavailable. A fallback containing a process ID may change after restart.
+3. Within an application, all matching live instance IDs reserve their slots first. Logical identifiers are matched next. Remaining rows receive unused slots in enumeration order.
+4. A session alias uses `session:<slot>:<application>`. A legacy application-wide name migrates once to the first matching row. If Windows recreates two indistinguishable sessions, their names can swap.
+
+For example, rename two sessions of the same application to Call and Alerts. A refresh in reversed order should preserve both names while the instances remain alive. Resetting Call removes only its alias. The eye still hides both sessions.
+
+## Editing and recovery
+
+[rename.rs](../src/ui/rename.rs) creates a native single-line edit control. Enter accepts and Escape cancels. An empty value restores the original. The editor keeps its target key even when the list refreshes. The output menu can edit a device without selecting it.
+
+To troubleshoot a preference problem, quit the application, back up `panel.txt` and temporarily move it out of the directory. Reopen to check defaults. Quit before restoring the backup.

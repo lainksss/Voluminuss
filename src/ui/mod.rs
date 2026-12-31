@@ -28,11 +28,13 @@ const EXIT: u32 = WM_APP + 4;
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-thread_local! {static LANGUAGE:std::cell::Cell<Option<bool>>=const{std::cell::Cell::new(None)};}
+thread_local! {
+    static LANGUAGE:std::cell::Cell<Option<bool>>=const{std::cell::Cell::new(None)};
+    // SAFETY: Resolve the default once per UI thread without retaining pointers.
+    static SYSTEM_FRENCH:bool=unsafe{windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 1023 == 12};
+}
 fn tr(key: &str) -> &'static str {
-    // SAFETY: Reads the thread user's language without retaining pointers.
-    let fr = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 1023 == 12 };
-    let text = if LANGUAGE.get().unwrap_or(fr) {
+    let text = if LANGUAGE.get().unwrap_or_else(|| SYSTEM_FRENCH.with(|&v| v)) {
         include_str!("../../locales/fr.txt")
     } else {
         include_str!("../../locales/en.txt")
@@ -56,7 +58,8 @@ struct Panel {
     prefs: prefs::Preferences,
     hidden: bool,
     count: usize,
-    icons: Vec<paint::Icon>,
+    icons: Vec<std::cell::OnceCell<paint::Icon>>,
+    dark: bool,
     notice: Option<&'static str>,
     dragging: bool,
     pending: bool,
@@ -179,7 +182,9 @@ impl Panel {
         }
     }
     fn read(&mut self) {
-        self.levels = self.channels.iter().map(|c| c.read().ok()).collect();
+        self.levels.clear();
+        self.levels
+            .extend(self.channels.iter().map(|c| c.read().ok()));
     }
     fn refresh(&mut self, h: HWND) {
         if self.dragging {
@@ -206,11 +211,9 @@ impl Panel {
         if migrated {
             self.save();
         }
-        self.icons = self
-            .channels
-            .iter()
-            .map(|ch| paint::Icon::load(&ch.path))
-            .collect();
+        self.icons.clear();
+        self.icons
+            .resize_with(self.channels.len(), Default::default);
         self.offset = self.offset.min(self.max_offset());
         self.focus = 0;
         self.error = false;
@@ -228,15 +231,50 @@ impl Panel {
             self.change(Change::Mute(!muted))
         }
     }
-    fn slide(&mut self, x: i32, y: i32) {
+    // Only button highlights depend on pointer position. Keep the button
+    // center so crossing empty space or moving within one button is free.
+    fn highlight(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let right = self.width() - 28;
+        let near = |cx: i32, cy: i32| (x - cx).abs() <= 15 && (y - cy).abs() <= 15;
+        for (cx, cy, enabled) in [
+            (right - 34, 17, true),
+            (right, 17, true),
+            (right - 34, 53, self.editor.is_some()),
+            (right, 53, self.editor.is_some()),
+            (right - 34, 140, self.max_offset() > 0),
+            (right, 140, self.max_offset() > 0),
+            (right, self.footer() + 22, true),
+        ] {
+            if enabled && near(cx, cy) {
+                return Some((cx, cy));
+            }
+        }
+        for slot in 0..=self.capacity() {
+            if self.index(slot) >= self.channels.len() {
+                break;
+            }
+            let (mx, my) = self.mute_point(slot);
+            if near(mx, my) {
+                return Some((mx, my));
+            }
+            if slot > 0 && near(mx + 34, my) {
+                return Some((mx + 34, my));
+            }
+        }
+        None
+    }
+    fn slide(&mut self, x: i32, y: i32) -> bool {
         let slot = if self.focus == 0 {
             0
         } else {
             self.focus - self.offset
         };
-        self.change(Change::Volume(Percent::bounded(
-            self.track(slot).value(x, y),
-        )));
+        let value = self.track(slot).value(x, y);
+        if matches!(self.levels.get(self.focus),Some(Some((level,_))) if i32::from(*level)==value) {
+            return false;
+        }
+        self.change(Change::Volume(Percent::bounded(value)));
+        true
     }
     fn scroll(&mut self, by: isize) {
         if self.dragging {
@@ -266,6 +304,10 @@ impl Panel {
         }
     }
     fn tab(&mut self, h: HWND, hidden: bool) {
+        if self.hidden == hidden && self.watch.is_some() {
+            self.scroll(-(self.offset as isize));
+            return;
+        }
         self.hidden = hidden;
         self.offset = 0;
         self.refresh(h);
@@ -378,6 +420,21 @@ fn post(h: HWND, msg: u32) {
     }
 }
 
+// A popup menu runs a nested message loop while the panel is borrowed.
+// Replay audio messages once the outer handler releases the panel, otherwise
+// a swallowed notification would leave its pending bit set indefinitely.
+thread_local! {
+    static DEFERRED:std::cell::Cell<(bool,bool)>=const{std::cell::Cell::new((false,false))};
+}
+fn defer_audio(msg: u32) -> bool {
+    let (levels, reload) = DEFERRED.get();
+    match msg {
+        events::LEVELS => DEFERRED.set((true, reload)),
+        events::RELOAD => DEFERRED.set((levels, true)),
+        _ => return false,
+    }
+    true
+}
 unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     // SAFETY: Windows supplies the callback parameters. Nested messages never
     // receive another mutable reference to the panel.
@@ -408,10 +465,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
         if msg == WM_ERASEBKGND {
             return 1;
         }
+        let mut outer = false;
         let result = PANEL.with(|cell| {
             let Ok(mut p) = cell.try_borrow_mut() else {
-                return None;
+                return defer_audio(msg).then_some(0);
             };
+            outer = true;
             let x = (l as i16 as i32) * 96 / p.scale.max(96);
             let y = ((l >> 16) as i16 as i32) * 96 / p.scale.max(96);
             match msg {
@@ -465,6 +524,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                     return Some(0);
                 }
                 OPEN => {
+                    p.dark = paint::dark();
                     p.hidden = false;
                     p.refresh(h);
                     shell::position(h, &mut p);
@@ -484,11 +544,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                         ReleaseCapture();
                     }
                     ShowWindow(h, SW_HIDE);
-                    p.icons.clear();
                     p.watch = None;
-                    p.channels.clear();
-                    p.session_keys.clear();
-                    p.levels.clear();
+                    p.icons = Vec::new();
+                    p.channels = Vec::new();
+                    p.session_keys = Vec::new();
+                    p.levels = Vec::new();
                     return Some(0);
                 }
                 TRAY => match l as u32 {
@@ -496,8 +556,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                     WM_RBUTTONUP => shell::menu(h, &mut p),
                     _ => (),
                 },
-                events::RELOAD if p.watch.is_some() => p.refresh(h),
-                events::LEVELS if p.watch.is_some() => p.read(),
+                events::RELOAD | events::LEVELS if p.watch.is_some() => {
+                    if let Some(watch) = &p.watch {
+                        watch.received(msg);
+                    }
+                    if msg == events::RELOAD {
+                        p.refresh(h)
+                    } else {
+                        p.read()
+                    }
+                }
                 WM_KEYDOWN => p.key(h, w as u16),
                 WM_LBUTTONDOWN if p.editor.is_some() => {
                     let right = p.width() - x;
@@ -508,11 +576,16 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                 WM_LBUTTONDOWN => p.click(h, x, y),
                 WM_RBUTTONUP if p.editor.is_none() => rename::context(h, &mut p, x, y),
                 WM_MOUSEWHEEL => p.scroll(if ((w >> 16) as i16) > 0 { -1 } else { 1 }),
+                WM_SETTINGCHANGE | WM_THEMECHANGED if p.watch.is_some() => {
+                    p.dark = paint::dark();
+                }
                 WM_MOUSEMOVE => {
-                    p.hover = Some((x, y));
-                    if p.dragging {
-                        p.slide(x, y)
+                    let hover = p.highlight(x, y);
+                    let moved = p.dragging && p.slide(x, y);
+                    if !moved && hover == p.hover {
+                        return Some(0);
                     }
+                    p.hover = hover;
                 }
                 WM_LBUTTONUP | WM_CAPTURECHANGED => {
                     p.dragging = false;
@@ -535,6 +608,15 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
             InvalidateRect(h, null(), 0);
             Some(0)
         });
+        if outer {
+            let (levels, reload) = DEFERRED.take();
+            if levels {
+                post(h, events::LEVELS);
+            }
+            if reload {
+                post(h, events::RELOAD);
+            }
+        }
         result.unwrap_or_else(|| DefWindowProcW(h, msg, w, l))
     }
 }
@@ -637,6 +719,30 @@ mod tests {
             DestroyWindow(h);
             UnregisterClassW(class, instance);
         }
+    }
+    #[test]
+    fn nested_audio_dispatch_defers_both_kinds_without_borrowing_again() {
+        PANEL.with(|state| {
+            let _held = state.borrow_mut();
+            // SAFETY: These internal messages carry no pointers and are deferred
+            // before any HWND-dependent work while the panel is borrowed.
+            unsafe {
+                procedure(null_mut(), events::LEVELS, 0, 0);
+                procedure(null_mut(), events::RELOAD, 0, 0);
+                procedure(null_mut(), events::LEVELS, 0, 0);
+            }
+            assert_eq!(DEFERRED.take(), (true, true));
+        });
+    }
+    #[test]
+    fn hover_only_changes_at_button_boundaries() {
+        let p = Panel::default();
+        for x in 58..315 {
+            assert_eq!(p.highlight(x, 95), None)
+        }
+        assert_eq!(p.highlight(360, 17), Some((360, 17)));
+        assert_eq!(p.highlight(365, 19), p.highlight(360, 17));
+        assert_eq!(p.highlight(326, 17), Some((326, 17)));
     }
     #[test]
     fn translations_have_matching_keys() {
