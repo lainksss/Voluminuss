@@ -29,13 +29,19 @@ impl Drop for Icon {
 }
 
 pub(super) fn dark() -> bool {
+    dark_theme(w!("AppsUseLightTheme"))
+}
+pub(super) fn system_dark() -> bool {
+    dark_theme(w!("SystemUsesLightTheme"))
+}
+fn dark_theme(value: *const u16) -> bool {
     let mut light = 1u32;
     // SAFETY: The destination holds one DWORD. Default to light on failure.
     unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("AppsUseLightTheme"),
+            value,
             RRF_RT_REG_DWORD,
             null_mut(),
             (&mut light as *mut u32).cast(),

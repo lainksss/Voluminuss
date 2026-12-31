@@ -676,7 +676,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                 WM_LBUTTONDOWN => p.click(h, x, y),
                 WM_RBUTTONUP if p.editor.is_none() => rename::context(h, &mut p, x, y),
                 WM_MOUSEWHEEL => p.scroll(if ((w >> 16) as i16) > 0 { -1 } else { 1 }),
-                WM_SETTINGCHANGE | WM_THEMECHANGED if p.watch.is_some() || p.settings.is_some() => {
+                WM_SETTINGCHANGE | WM_THEMECHANGED => {
+                    if p.tray {
+                        shell::notify(h, windows_sys::Win32::UI::Shell::NIM_MODIFY);
+                    }
+                    if p.watch.is_none() && p.settings.is_none() {
+                        return Some(0);
+                    }
                     p.dark = p.prefs.dark.unwrap_or_else(paint::dark);
                 }
                 WM_MOUSEMOVE => {

@@ -9,6 +9,62 @@ pub fn taskbar_message() -> u32 {
     *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
 }
 
+// Windows stores 32-bit icon colors as premultiplied BGRA. Use light ink
+// for the black speaker and lettering while retaining the gold crown.
+fn light_ink(pixel: u32) -> u32 {
+    let alpha = pixel >> 24;
+    let red = (pixel >> 16) & 255;
+    if red * 2 < alpha {
+        alpha * 0x01010101
+    } else {
+        pixel
+    }
+}
+
+fn dark_tray_icon(original: HICON) -> HICON {
+    // SAFETY: GetIconInfo returns owned copies. Only access a bounded, packed
+    // 32-bit bitmap. CreateIconIndirect copies both bitmaps before cleanup.
+    unsafe {
+        let mut info = ICONINFO::default();
+        if GetIconInfo(original, &mut info) == 0 {
+            return null_mut();
+        }
+        let mut result = null_mut();
+        let mut bm = BITMAP::default();
+        if GetObjectW(
+            info.hbmColor,
+            size_of::<BITMAP>() as i32,
+            (&mut bm as *mut BITMAP).cast(),
+        ) > 0
+            && bm.bmBitsPixel == 32
+            && (1..=256).contains(&bm.bmWidth)
+            && (1..=256).contains(&bm.bmHeight)
+            && bm.bmWidthBytes == 4 * bm.bmWidth
+        {
+            let bytes = bm.bmWidthBytes * bm.bmHeight;
+            let mut pixels = vec![0u32; bytes as usize / 4];
+            if GetBitmapBits(info.hbmColor, bytes, pixels.as_mut_ptr().cast()) == bytes {
+                for pixel in &mut pixels {
+                    *pixel = light_ink(*pixel);
+                }
+                if SetBitmapBits(info.hbmColor, bytes as u32, pixels.as_ptr().cast()) == bytes {
+                    result = CreateIconIndirect(&info);
+                }
+            }
+        }
+        DeleteObject(info.hbmColor);
+        DeleteObject(info.hbmMask);
+        result
+    }
+}
+
+#[test]
+fn tray_contrast_preserves_alpha_and_gold() {
+    assert_eq!(light_ink(0), 0);
+    assert_eq!(light_ink(0x80000000), 0x80808080);
+    assert_eq!(light_ink(0xffffb843), 0xffffb843);
+}
+
 pub fn notify(h: HWND, action: u32) -> bool {
     // SAFETY: The window class retains the icon through NIM_DELETE. The tooltip
     // fits in the zero-initialized fixed buffer.
@@ -25,7 +81,19 @@ pub fn notify(h: HWND, action: u32) -> bool {
         for (dest, ch) in data.szTip.iter_mut().zip("Voluminuss".encode_utf16()) {
             *dest = ch;
         }
-        Shell_NotifyIconW(action, &data) != 0
+        let icon = if action != NIM_DELETE && paint::system_dark() {
+            dark_tray_icon(data.hIcon)
+        } else {
+            null_mut()
+        };
+        if !icon.is_null() {
+            data.hIcon = icon;
+        }
+        let ok = Shell_NotifyIconW(action, &data) != 0;
+        if !icon.is_null() {
+            DestroyIcon(icon);
+        }
+        ok
     }
 }
 

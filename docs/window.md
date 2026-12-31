@@ -6,7 +6,7 @@
 
 [shell.rs](../src/ui/shell.rs) requests per-monitor DPI awareness and looks up the `Voluminuss.Mixer` window class. A second launch posts `OPEN` to an existing window and returns. The lookup is a convenience check. Two processes starting simultaneously can race before registration.
 
-The shell creates a tool window and a generated 32 × 32 tray icon. `Shell_NotifyIconW` registers its callback. After an Explorer restart the registered `TaskbarCreated` message triggers re-registration. The window class retains the icon until teardown.
+The shell creates a tool window and a transparent tray icon at the system small-icon size. `Shell_NotifyIconW` registers its callback. After an Explorer restart the registered `TaskbarCreated` message triggers re-registration. The window class retains the original icon. On dark taskbars the shell uses a temporary light rendering of the black artwork, preserving transparency and gold. Windows theme notifications refresh it without polling.
 
 Left-click posts `OPEN`. Right-click opens the tray menu. Escape, closing the window and loss of activation post `DISMISS`. The process normally keeps running. If icon registration failed, dismissal exits to avoid leaving an inaccessible process. Quit removes the tray entry, destroys the window and ends the message loop.
 
