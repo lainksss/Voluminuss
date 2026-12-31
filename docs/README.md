@@ -17,4 +17,4 @@ Use the [project README](../README.md) for installation prerequisites and contro
 | [Installation](installer.md) | [setup.iss](../installer/setup.iss) | How are per-user installation, upgrades and removal tested? |
 | [Resource use](performance.md) | [measure.ps1](../scripts/measure.ps1) | What was measured and how do I repeat it? |
 
-The GitHub release workflow is future work.
+See [Windows releases](releases.md) for tag protection, release checks and recovery.

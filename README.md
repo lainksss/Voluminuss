@@ -54,6 +54,10 @@ By default, the mixer checks GitHub at startup or when opened, at most once per 
 
 Private builds require GitHub CLI installed in its standard location and an authorized account. Run `gh auth login --hostname github.com` separately and sign in to GitHub in your browser. The mixer works offline. See [update behavior](docs/updates.md).
 
+## Publishing
+
+Follow the [release checklist](docs/releases.md) to prepare a stable version and push a protected tag. The workflow builds the installer and portable executable, verifies SHA-256 checksums and publishes through a GitHub draft.
+
 ## Development
 
 See the [technical guide](docs/README.md) for the architecture, [verification steps](docs/development.md) and [resource measurements](docs/performance.md). Changes are listed in the [changelog](CHANGELOG.md).

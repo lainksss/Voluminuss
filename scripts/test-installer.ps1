@@ -8,7 +8,9 @@ $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $uninstall="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($name)_is1"
 $link=Join-Path ([Environment]::GetFolderPath('Programs')) "$name.lnk"
 $setup=(Get-Item "$PSScriptRoot\..\target\dist\VoluminussSetupTest-$Version-x64-Setup.exe").FullName
-function Read-TestStartup { (Get-Item -LiteralPath $run).GetValue($name) }
+function Read-TestStartup {
+    if (Test-Path -LiteralPath $run) { (Get-Item -LiteralPath $run).GetValue($name) }
+}
 if (Get-Process voluminuss -ErrorAction SilentlyContinue) { throw 'Quit Voluminuss before running this test.' }
 if((Test-Path $dir) -or (Test-Path $link) -or (Test-Path $uninstall) -or (Read-TestStartup)){throw 'Existing test data'}
 function Invoke-TestSetup($file,$extra){

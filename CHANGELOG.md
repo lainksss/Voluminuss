@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Build and verify Windows x64 releases automatically on protected stable tags.
+
 - Check for stable GitHub releases in the background with opt-out, manual checks and per-version dismissal.
 
 - Add a per-user Windows installer with optional launch at sign-in and preference retention.
