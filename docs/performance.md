@@ -21,6 +21,12 @@ These are goals. The measurements below use binary KiB and MiB. Measure the inst
 - The tray waits for Win32 messages. There is no application polling timer, service or embedded browser. [Event coalescing](events.md) keeps at most one pending message per event kind for each watch.
 - [Rendering](mixer.md) loads icons for drawn rows on demand. Highlight transitions and changed slider values cause work. A static pointer sweep across a track avoids repeated full paints. Dismissal drops the snapshot buffers and unregisters audio callbacks.
 
+## Partial painting in 1.0
+
+An audio notification reads the current values and invalidates only visible rows whose rounded volume or mute state changed. The paint buffer matches the Windows invalidation rectangle. A drag on a 388 × 460 horizontal mixer at 96 DPI can update a 388 × 34 strip, about 7.4% of the full pixel area. This is a geometry comparison, not a measured CPU reduction.
+
+The desktop tests compare partial and full frames at 96, 120, 144 and 192 DPI and release 100 consecutive audio snapshots. The older measurements below are historical. Repeat the normal process measurements before drawing conclusions about resident memory in 1.0.
+
 ## Measuring a normal release
 
 1. Build the release. Record the Git revision, OS build, CPU, display scale, panel dimensions and active outputs. Run `cargo run --release --locked -- --probe` before starting the UI to count sessions. Record any active playback separately.

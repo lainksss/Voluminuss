@@ -219,14 +219,47 @@ impl Panel {
             }
         }
     }
-    fn read(&mut self) {
-        self.levels.clear();
-        self.levels
-            .extend(self.channels.iter().map(|c| c.read().ok()));
-        for (row, ch) in &self.siblings {
-            self.levels[*row] = self.levels[*row]
-                .zip(ch.read().ok())
-                .map(|((v, m), (other, mute))| (v.max(other), m && mute));
+    fn read_row(&self, index: usize) -> Option<(u8, bool)> {
+        let mut value = self.channels[index].read().ok()?;
+        let first = self.siblings.partition_point(|(row, _)| *row < index);
+        for (row, ch) in &self.siblings[first..] {
+            if *row != index {
+                break;
+            }
+            let (level, muted) = ch.read().ok()?;
+            value = (value.0.max(level), value.1 && muted);
+        }
+        Some(value)
+    }
+    fn row_region(&self, index: usize) -> Option<RECT> {
+        let slot = if index == 0 {
+            0
+        } else if index > self.offset && index <= self.offset + self.capacity() {
+            index - self.offset
+        } else {
+            return None;
+        };
+        let t = self.track(slot);
+        let (left, top, right, bottom) = if t.vertical {
+            (t.x - 38, t.y - 13, t.x + 38, self.footer() - 4)
+        } else {
+            (0, t.y - 17, self.width(), t.y + 17)
+        };
+        let area = RECT {
+            left: self.px(left),
+            top: self.px(top),
+            right: self.px(right),
+            bottom: self.px(bottom),
+        };
+        Some(area)
+    }
+    fn invalidate_row(&self, h: HWND, index: usize) {
+        let Some(area) = self.row_region(index) else {
+            return;
+        };
+        // SAFETY: Windows copies the client coordinates during this call.
+        unsafe {
+            InvalidateRect(h, &area, 0);
         }
     }
     fn refresh(&mut self, h: HWND) {
@@ -234,6 +267,11 @@ impl Panel {
             self.pending = true;
             return;
         }
+        let focused = self
+            .session_keys
+            .get(self.focus)
+            .filter(|_| self.focus != 0)
+            .cloned();
         self.watch = None;
         let mut watch = Watch::new(h as isize);
         self.channels = audio::enumerate(Some(&mut watch)).unwrap_or_default();
@@ -259,6 +297,7 @@ impl Panel {
         if self.prefs.grouped {
             self.session_keys.truncate(1);
             self.group();
+            self.siblings.sort_unstable_by_key(|(row, _)| *row);
         }
         if migrated {
             self.save();
@@ -266,25 +305,26 @@ impl Panel {
         self.icons.clear();
         self.icons
             .resize_with(self.channels.len(), Default::default);
-        self.offset = self.offset.min(self.max_offset());
-        self.focus = 0;
+        self.focus = focused
+            .and_then(|key| self.session_keys.iter().position(|k| *k == key))
+            .unwrap_or(0);
+        self.reflow();
         self.error = false;
-        self.read();
+        self.levels.resize(self.channels.len(), None);
+        for i in 0..self.channels.len() {
+            self.levels[i] = self.read_row(i);
+        }
         shell::resize(h, self);
     }
     fn change(&mut self, change: Change) {
         if let Some(ch) = self.channels.get(self.focus) {
             self.error = ch.apply(change).is_err();
-            if self.siblings.is_empty() {
-                self.levels[self.focus] = ch.read().ok();
-            } else {
-                for (row, member) in &self.siblings {
-                    if *row == self.focus {
-                        self.error |= member.apply(change).is_err();
-                    }
+            for (row, member) in &self.siblings {
+                if *row == self.focus {
+                    self.error |= member.apply(change).is_err();
                 }
-                self.read();
             }
+            self.levels[self.focus] = self.read_row(self.focus);
         }
     }
     fn mute(&mut self) {
@@ -523,7 +563,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
             post(h, DISMISS);
             return 0;
         }
-        if msg == WM_ACTIVATE && w & 0xffff == 0 {
+        if msg == WM_ACTIVATE && w & 0xffff == 0 && (l == 0 || GetWindow(l as HWND, GW_OWNER) != h)
+        {
             post(h, DISMISS);
             return 0;
         }
@@ -656,7 +697,14 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                     if msg == events::RELOAD {
                         p.refresh(h)
                     } else {
-                        p.read()
+                        for i in 0..p.channels.len() {
+                            let next = p.read_row(i);
+                            if next != p.levels[i] {
+                                p.levels[i] = next;
+                                p.invalidate_row(h, i);
+                            }
+                        }
+                        return Some(0);
                     }
                 }
                 WM_KEYDOWN if p.settings.is_some() => settings::key(h, &mut p, w as u16),
@@ -687,8 +735,12 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                 }
                 WM_MOUSEMOVE => {
                     let hover = p.highlight(x, y);
+                    let old_error = p.error;
                     let moved = p.dragging && p.slide(x, y);
-                    if !moved && hover == p.hover {
+                    if hover == p.hover && old_error == p.error {
+                        if moved {
+                            p.invalidate_row(h, p.focus);
+                        }
                         return Some(0);
                     }
                     p.hover = hover;
@@ -701,6 +753,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                     if p.pending {
                         p.pending = false;
                         p.refresh(h)
+                    } else {
+                        return Some(0);
                     }
                 }
                 id if id == shell::taskbar_message() => {
@@ -844,6 +898,28 @@ mod tests {
         });
     }
     #[test]
+    fn dirty_regions_follow_scroll_orientation_and_dpi() {
+        for vertical in [true, false] {
+            let p = Panel {
+                scale: 144,
+                vertical,
+                offset: 2,
+                ..Default::default()
+            };
+            assert!(p.row_region(2).is_none());
+            assert!(p.row_region(3 + p.capacity()).is_none());
+            for (slot, index) in [(0, 0), (1, 3)] {
+                let r = p.row_region(index).unwrap();
+                let t = p.track(slot);
+                let (mx, my) = p.mute_point(slot);
+                assert!(r.left < p.px(mx) && r.right > p.px(mx));
+                assert!(r.top < p.px(my) && r.bottom > p.px(my));
+                assert!(r.left < p.px(t.x) && r.top < p.px(t.y));
+                assert!(r.bottom < p.px(p.footer() + 46));
+            }
+        }
+    }
+    #[test]
     fn hover_only_changes_at_button_boundaries() {
         let p = Panel::default();
         for x in 58..315 {
@@ -876,6 +952,10 @@ fn filtering_preserves_live_levels() -> windows::core::Result<()> {
         assert!(p.channels.len() > 1);
         let id = prefs::key(&p.channels[1]);
         let before = p.levels[1];
+        p.focus = 1;
+        let selected = p.session_keys[1].clone();
+        p.refresh(null_mut());
+        assert_eq!(p.session_keys[p.focus], selected);
         let sessions = p.session_keys.clone();
         p.prefs.grouped = true;
         p.refresh(null_mut());

@@ -17,8 +17,50 @@ fn command() -> Option<Vec<u16>> {
         .collect();
     (line.len() <= 261).then_some(line)
 }
-fn registered() -> Option<bool> {
-    let expected = command()?;
+#[derive(Debug, PartialEq)]
+pub(super) enum Startup {
+    Enabled,
+    Disabled,
+    Other(String),
+    Unavailable,
+}
+fn classify(expected: &[u16], actual: &[u16]) -> Startup {
+    if expected == actual {
+        return Startup::Enabled;
+    }
+    let Some(value) = actual
+        .strip_suffix(&[0])
+        .and_then(|v| String::from_utf16(v).ok())
+    else {
+        return Startup::Unavailable;
+    };
+    let Some(path) = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix("\" --tray"))
+    else {
+        return Startup::Unavailable;
+    };
+    let file = std::path::Path::new(path);
+    if !file.is_absolute() || path.contains('"') || path.chars().any(char::is_control) {
+        return Startup::Unavailable;
+    }
+    let name = file
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if name == "voluminuss.exe"
+        || (name.starts_with("voluminuss-") && name.ends_with("-x64-portable.exe"))
+    {
+        Startup::Other(path.to_owned())
+    } else {
+        Startup::Unavailable
+    }
+}
+fn registered() -> Startup {
+    let Some(expected) = command() else {
+        return Startup::Unavailable;
+    };
     let mut data = [0u16; 261];
     let mut bytes = std::mem::size_of_val(&data) as u32;
     // SAFETY: The buffer is writable for the supplied byte count. Only accept this executable's entry.
@@ -32,22 +74,20 @@ fn registered() -> Option<bool> {
             data.as_mut_ptr().cast(),
             &mut bytes,
         ) {
-            ERROR_FILE_NOT_FOUND => Some(false),
-            ERROR_SUCCESS if data.get(..bytes as usize / 2) == Some(expected.as_slice()) => {
-                Some(true)
-            }
-            _ => None,
+            ERROR_FILE_NOT_FOUND => Startup::Disabled,
+            ERROR_SUCCESS => classify(&expected, &data[..bytes as usize / 2]),
+            _ => Startup::Unavailable,
         }
     }
 }
-fn set_startup(enabled: bool) -> bool {
-    if registered() != Some(!enabled) {
+fn set_startup(current: &Startup) -> bool {
+    if *current == Startup::Unavailable || registered() != *current {
         return false;
     }
     let Some(line) = command() else { return false };
     // SAFETY: Both keys are static. The quoted, terminated command lives through the synchronous write.
     unsafe {
-        let result = if enabled {
+        let result = if *current != Startup::Enabled {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 RUN,
@@ -65,7 +105,7 @@ fn set_startup(enabled: bool) -> bool {
 
 pub struct Page {
     pub focus: Option<usize>,
-    pub startup: Option<bool>,
+    pub startup: Startup,
 }
 impl Page {
     pub fn open() -> Self {
@@ -168,14 +208,30 @@ pub fn activate(h: HWND, p: &mut Panel, row: usize) {
     match row {
         BACK => return post(h, OPEN),
         1 => {
-            if let Some(current) = page.startup
-                && set_startup(!current)
-            {
-                page.startup = Some(!current);
-            } else {
-                p.notice = Some("startFail");
-                page.startup = registered();
+            if let Startup::Other(path) = &page.startup {
+                let question = format!(
+                    "{}\n\n{}\n\n{}",
+                    tr("otherCopy"),
+                    path,
+                    tr("replaceStartup")
+                );
+                // SAFETY: The synchronous dialog borrows both strings until it returns.
+                if unsafe {
+                    MessageBoxW(
+                        h,
+                        wide(&question).as_ptr(),
+                        w!("Voluminuss"),
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+                    )
+                } != IDYES
+                {
+                    return;
+                }
             }
+            if !set_startup(&page.startup) {
+                p.notice = Some("startFail");
+            }
+            page.startup = registered();
             return;
         }
         4 => p.prefs.hide_levels = !p.prefs.hide_levels,
@@ -240,7 +296,7 @@ fn settings_hit_targets_and_compact_size_are_independent() {
     p.prefs.size = Some((WIDTH, 274));
     p.settings = Some(Page {
         focus: None,
-        startup: Some(false),
+        startup: Startup::Disabled,
     });
     assert_eq!(p.footer() + 46, HEIGHT);
     for (i, &(_, y)) in ROWS.iter().enumerate() {
@@ -281,5 +337,24 @@ pub(super) fn installer_disabled_updates() -> bool {
             &mut bytes,
         ) == ERROR_SUCCESS
             && disabled == 1
+    }
+}
+#[test]
+fn startup_conflicts_require_a_known_command() {
+    let own = wide(r#""C:\Apps\voluminuss.exe" --tray"#);
+    assert_eq!(classify(&own, &own), Startup::Enabled);
+    assert_eq!(
+        classify(
+            &own,
+            &wide(r#""C:\Dev\target\release\voluminuss.exe" --tray"#)
+        ),
+        Startup::Other(r"C:\Dev\target\release\voluminuss.exe".into())
+    );
+    for invalid in [
+        r#""C:\Apps\other.exe" --tray"#,
+        r#""voluminuss.exe" --tray"#,
+        r#""C:\Apps\voluminuss.exe" --tray extra"#,
+    ] {
+        assert_eq!(classify(&own, &wide(invalid)), Startup::Unavailable);
     }
 }

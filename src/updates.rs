@@ -69,7 +69,9 @@ fn parse(bytes: &[u8], current: &str) -> Outcome {
     }
     let installer = format!("Voluminuss-{}-x64-Setup.exe", &tag[1..]);
     let ready = data["assets"].as_array().ok_or(Invalid)?.iter().any(|a| {
-        a["name"] == installer && a["state"] == "uploaded" && a["size"].as_u64().unwrap_or(0) > 0
+        (a["name"] == installer || a["name"] == "Voluminuss-Setup.exe")
+            && a["state"] == "uploaded"
+            && a["size"].as_u64().unwrap_or(0) > 0
     });
     if !ready {
         return Err(Invalid);
@@ -173,6 +175,8 @@ mod tests {
     fn stable_and_complete_only() {
         let mut data = serde_json::json!({"draft":false,"prerelease":false,"tag_name":"v1.10.0","assets":[{"name":"Voluminuss-1.10.0-x64-Setup.exe","state":"uploaded","size":12}]});
         let check = |v: &serde_json::Value| parse(&serde_json::to_vec(v).unwrap(), "1.9.0");
+        assert_eq!(check(&data), Ok(Some("v1.10.0".into())));
+        data["assets"][0]["name"] = "Voluminuss-Setup.exe".into();
         assert_eq!(check(&data), Ok(Some("v1.10.0".into())));
         for tag in ["v1.8.9", "v1.9.0", "v1.09.1", "v1.10.0-rc", "v1.2.3/evil"] {
             data["tag_name"] = tag.into();

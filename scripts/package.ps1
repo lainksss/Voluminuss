@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Compiler, [switch]$SmokeTest, [switch]$PublicReleases)
+param([string]$Compiler, [switch]$SmokeTest, [switch]$PublicReleases = $true)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot)
 try {
@@ -16,7 +16,7 @@ try {
     $version = ($metadata.packages | Where-Object name -eq 'voluminuss').version
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable version.' }
     $features = @()
-    if ($PublicReleases) { $features += '--features=public-releases' }
+    if (!$PublicReleases) { $features += '--no-default-features' }
     cargo build --locked --release --target-dir target @features
     if ($LASTEXITCODE) { throw 'Release build failed.' }
     $flags = @('/Q', "/DVersion=$version")

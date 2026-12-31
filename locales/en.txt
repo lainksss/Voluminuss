@@ -59,3 +59,5 @@ manualInstall=Download and run the installer from GitHub.
 later=Remind me later
 ignore=Skip this version
 missingCli=GitHub CLI not found
+otherCopy=Other copy
+replaceStartup=Replace this startup entry with the current copy of Voluminuss?

@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — Candidate
+
+- Use public GitHub releases by default and accept either official installer filename.
+- Offer an explicit switch when a different Voluminuss copy owns launch at sign-in.
+- Keep keyboard selection across audio refreshes and limit slider repaints to changed regions.
+- Test partial rendering at four display scales and exercise 100 audio snapshot cycles.
+
+## Earlier releases through 0.3.0
 
 - Build and verify Windows x64 releases automatically on protected stable tags.
 

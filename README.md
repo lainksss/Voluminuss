@@ -4,13 +4,19 @@ A native Windows 11 x64 volume mixer that lives in the notification area. Adjust
 
 **AI-assisted development.** OpenAI Codex assists with implementation, testing and documentation. Mixing runs locally through Windows Core Audio. The application does not use an AI service, collect telemetry or require a network connection.
 
+[Download for Windows x64](https://github.com/lainksss/Voluminuss/releases/latest/download/Voluminuss-Setup.exe) · [Portable build and checksums](https://github.com/lainksss/Voluminuss/releases/latest) · [Report an issue](https://github.com/lainksss/Voluminuss/issues)
+
 ## Install
 
-Run `Voluminuss-<version>-x64-Setup.exe` for the current Windows user. Choose the folder and whether to launch at sign-in (checked by default). Quit a portable copy and disable its sign-in option before switching to the installed version. Run a newer installer to upgrade. Remove Voluminuss from Windows Settings → Apps → Installed apps. Keep your preferences or explicitly delete them.
+Run `Voluminuss-Setup.exe` (identical to the versioned installer) for the current Windows user. Choose the folder and whether to launch at sign-in (checked by default). Quit a portable copy before switching to the installed version. If Settings shows **Other copy**, click it and confirm the switch to launch the current executable at sign-in. Run a newer installer to upgrade. Remove Voluminuss from Windows Settings → Apps → Installed apps. Keep your preferences or explicitly delete them.
 
 See the [packaging guide](docs/installer.md) to build the installer and SHA-256 file.
 
 ## Run without installing
+
+For portable use, download the file ending in `-x64-Portable.exe` and run it directly. Both editions use the same local preferences.
+
+### Build from source
 
 Build with stable Rust, Visual Studio C++ Build Tools and a Windows SDK.
 
@@ -52,7 +58,7 @@ Launch at sign-in is optional. Enable it from the executable you intend to keep 
 
 By default, the mixer checks GitHub at startup or when opened, at most once per 24 hours. You can disable this during first installation or in Settings. A newer stable release appears in the mixer. Open its official page to download and run the installer yourself, choose Later, or skip that version. Manual checks include skipped versions.
 
-Private builds require GitHub CLI installed in its standard location and an authorized account. Run `gh auth login --hostname github.com` separately and sign in to GitHub in your browser. The mixer works offline. See [update behavior](docs/updates.md).
+Public builds use the Windows copy of curl. No GitHub account is needed. Private builds require GitHub CLI installed in its standard location and an authorized account. Run `gh auth login --hostname github.com` separately and sign in to GitHub in your browser. The mixer works offline. See [update behavior](docs/updates.md).
 
 ## Publishing
 

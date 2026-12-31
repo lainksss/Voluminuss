@@ -7,12 +7,12 @@ Enable GitHub Actions. A ruleset protecting `v*` tags is recommended and optiona
 ## Prepare a version
 
 1. Set the stable version in Cargo.toml, update Cargo.lock with `cargo check`, and review the changelog. Keep unrelated dependency changes out of the release.
-2. Run `./scripts/release.ps1 -Tag v0.2.0` with the matching version to test packaging locally. Add `-PublicReleases` for public access. The workflow selects the mode automatically from repository visibility. Private installs require GitHub CLI. After changing visibility, publish a new version.
-3. Commit and push the reviewed files, including the workflow. Tag the exact commit only when ready to publish. For version 0.2.0 run `git tag v0.2.0` followed by `git push origin v0.2.0`.
+2. Run `./scripts/release.ps1 -Tag v1.0.0` with the matching version to test packaging locally. Public access is the default. Use `-PublicReleases:$false` for a private build. The workflow selects the mode automatically from repository visibility. Private installs require GitHub CLI. After changing visibility, publish a new version.
+3. Commit and push the reviewed files, including the workflow. Tag the exact commit only when ready to publish. For version 1.0.0 run `git tag v1.0.0` followed by `git push origin v1.0.0`.
 
 ## Retry an existing tag
 
-After pushing a workflow fix to the default branch, open Actions → Windows release → Run workflow. Select the default branch and enter the existing tag, for example `v0.2.0`. The current workflow checks out the code and packaging scripts at that tag. It verifies the built commit against the remote tag before publishing. This does not move the tag. A successful manual run publishes a release.
+After pushing a workflow fix to the default branch, open Actions → Windows release → Run workflow. Select the default branch and enter the existing tag, for example `v1.0.0`. The current workflow checks out the code and packaging scripts at that tag. It verifies the built commit against the remote tag before publishing. This does not move the tag. A successful manual run publishes a release.
 
 ## Checks and recovery
 

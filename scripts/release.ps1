@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Tag,
-    [switch]$PublicReleases,
+    [switch]$PublicReleases = $true,
     [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'

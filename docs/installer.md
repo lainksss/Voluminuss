@@ -16,11 +16,11 @@ The mixer window class and exit message must match shell.rs and mod.rs. Before r
 
 ## Verification
 
-Quit Voluminuss first. Run these commands in a disposable Windows user session. The test installer uses a distinct AppId, Run value, shortcut and directory. The mixer itself still uses the normal preferences path.
+Quit Voluminuss first for full coverage. Pass `-SkipLaunch` to test setup without launching a second mixer. Run these commands in a disposable Windows user session. The test installer uses a distinct AppId, Run value, shortcut and directory. The mixer itself still uses the normal preferences path.
 
 ```powershell
 .\scripts\package.ps1 -SmokeTest
-.\scripts\test-installer.ps1 -Version 0.1.0
+.\scripts\test-installer.ps1 -Version 1.0.0
 ```
 
 Use the version in Cargo.toml. The test checks the default startup command, a path with spaces, a running tray instance, reinstall with startup enabled and disabled, and silent removal. Do not distribute the test installer.
