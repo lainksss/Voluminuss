@@ -2,6 +2,9 @@
 pub struct Percent(u8);
 
 impl Percent {
+    pub fn bounded(value: i32) -> Self {
+        Self(value.clamp(0, 100) as u8)
+    }
     pub fn scalar(&self) -> f32 {
         f32::from(self.0) / 100.0
     }

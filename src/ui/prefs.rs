@@ -1,0 +1,324 @@
+use super::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::PathBuf,
+};
+#[derive(Default)]
+pub(super) struct Preferences {
+    // Slots belong to an executable. Preserve live identities when the
+    // Core Audio enumerator changes order or one sibling disappears.
+    bindings: BTreeMap<String, BTreeMap<usize, audio::SessionIds>>,
+    pub aliases: BTreeMap<String, String>,
+    pub hidden: BTreeSet<String>,
+    pub vertical: bool,
+    pub position: Option<(i32, i32)>,
+    pub size: Option<(i32, i32)>,
+    pub french: Option<bool>,
+}
+fn location() -> io::Result<PathBuf> {
+    let root = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
+    Ok(PathBuf::from(root).join("Voluminuss").join("panel.txt"))
+}
+impl Preferences {
+    pub fn load() -> Self {
+        let text = location().and_then(fs::read_to_string).unwrap_or_default();
+        Self::parse(&text)
+    }
+    fn parse(text: &str) -> Self {
+        let mut bindings = BTreeMap::<String, BTreeMap<usize, audio::SessionIds>>::new();
+        for line in text.lines().filter_map(|s| s.strip_prefix("binding ")) {
+            let mut fields = line.split('\t');
+            if let (Some(app), Some(slot), Some(logical), Some(instance), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) && let Ok(slot) = slot.parse::<u32>()
+            {
+                bindings.entry(app.into()).or_default().insert(
+                    slot as usize,
+                    audio::SessionIds {
+                        logical: logical.into(),
+                        instance: instance.into(),
+                    },
+                );
+            }
+        }
+        Self {
+            bindings,
+            aliases: text
+                .lines()
+                .filter_map(|line| {
+                    let (id, alias) = line.strip_prefix("alias ")?.split_once('\t')?;
+                    (!id.is_empty() && !alias.is_empty()).then(|| (id.to_owned(), alias.to_owned()))
+                })
+                .collect(),
+            position: text.lines().find_map(|line| {
+                let (x, y) = line.strip_prefix("position ")?.split_once(' ')?;
+                Some((x.parse().ok()?, y.parse().ok()?))
+            }),
+            size: text.lines().find_map(|line| {
+                let (w, h) = line.strip_prefix("size ")?.split_once(' ')?;
+                let (w, h) = (w.parse().ok()?, h.parse().ok()?);
+                ((WIDTH..=32767).contains(&w) && (274..=32767).contains(&h)).then_some((w, h))
+            }),
+            french: text.lines().find_map(|s| match s {
+                "fr" => Some(true),
+                "en" => Some(false),
+                _ => None,
+            }),
+            vertical: text.lines().any(|s| s == "vertical"),
+            hidden: text
+                .lines()
+                .filter_map(|s| s.strip_prefix("hide "))
+                .map(String::from)
+                .collect(),
+        }
+    }
+    pub fn save(&self) -> io::Result<()> {
+        let file = location()?;
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir)?
+        }
+        let tmp = file.with_extension("tmp");
+        fs::write(&tmp, self.encode())?;
+        fs::rename(tmp, file)
+    }
+    fn encode(&self) -> String {
+        let mut data = String::from(if self.vertical {
+            "vertical\n"
+        } else {
+            "horizontal\n"
+        });
+        if let Some(fr) = self.french {
+            data.push_str(if fr { "fr\n" } else { "en\n" });
+        }
+        if let Some((w, h)) = self.size {
+            data.push_str(&format!("size {w} {h}\n"));
+        }
+        if let Some((x, y)) = self.position {
+            data.push_str(&format!("position {x} {y}\n"));
+        }
+        for (id, alias) in &self.aliases {
+            data.push_str(&format!("alias {id}\t{alias}\n"));
+        }
+        for (app, slots) in &self.bindings {
+            if !slots
+                .keys()
+                .any(|slot| self.aliases.contains_key(&slot_key(app, *slot)))
+            {
+                continue;
+            }
+            for (slot, ids) in slots {
+                if [app, &ids.logical, &ids.instance]
+                    .iter()
+                    .all(|s| !s.chars().any(char::is_control))
+                {
+                    data.push_str(&format!(
+                        "binding {app}\t{slot}\t{}\t{}\n",
+                        ids.logical, ids.instance
+                    ));
+                }
+            }
+        }
+        for id in &self.hidden {
+            if !id.contains(['\n', '\r']) {
+                data.push_str(&format!("hide {id}\n"));
+            }
+        }
+        data
+    }
+    pub fn rename(&mut self, id: String, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            self.aliases.remove(&id);
+        } else if !id.is_empty() && !id.chars().chain(name.chars()).any(char::is_control) {
+            self.aliases.insert(id, name.to_owned());
+        }
+    }
+    pub fn session_keys(&mut self, channels: &[audio::Channel]) -> (Vec<String>, bool) {
+        let mut keys = vec![String::new(); channels.len()];
+        let mut groups = BTreeMap::<String, Vec<(usize, &audio::SessionIds)>>::new();
+        for (index, ch) in channels.iter().enumerate() {
+            if let Some(ids) = &ch.session {
+                groups.entry(key(ch)).or_default().push((index, ids));
+            } else {
+                keys[index] = ch
+                    .output_id
+                    .as_deref()
+                    .map(rename::output_key)
+                    .unwrap_or_else(|| key(ch));
+            }
+        }
+        let mut migrated = false;
+        self.bindings.retain(|app, slots| {
+            groups.contains_key(app)
+                || slots
+                    .keys()
+                    .any(|slot| self.aliases.contains_key(&slot_key(app, *slot)))
+        });
+        for (app, rows) in groups {
+            let ids: Vec<_> = rows.iter().map(|(_, ids)| *ids).collect();
+            let names = self.match_sessions(&app, &ids);
+            if let Some(old) = self.aliases.remove(&app) {
+                self.aliases.entry(names[0].clone()).or_insert(old);
+                migrated = true;
+            }
+            for ((index, _), id) in rows.into_iter().zip(names) {
+                keys[index] = id;
+            }
+        }
+        (keys, migrated)
+    }
+
+    fn match_sessions(&mut self, app: &str, ids: &[&audio::SessionIds]) -> Vec<String> {
+        let slots = self.bindings.entry(app.into()).or_default();
+        let mut assigned = vec![None; ids.len()];
+        let mut used = BTreeSet::new();
+        // Reserve all exact matches before a new row can claim a sibling's
+        // slot. Logical IDs can be shared, instance IDs are more specific.
+        for instance in [true, false] {
+            for (id, slot) in ids.iter().zip(&mut assigned) {
+                if slot.is_some() {
+                    continue;
+                }
+                if let Some((&n, _)) = slots.iter().find(|(n, old)| {
+                    !used.contains(*n)
+                        && if instance {
+                            !id.instance.is_empty() && id.instance == old.instance
+                        } else {
+                            !id.logical.is_empty() && id.logical == old.logical
+                        }
+                }) {
+                    used.insert(n);
+                    *slot = Some(n);
+                }
+            }
+        }
+        let mut next = 0;
+        let mut keys = Vec::with_capacity(ids.len());
+        for (id, slot) in ids.iter().zip(assigned) {
+            let n = slot.unwrap_or_else(|| {
+                while used.contains(&next) {
+                    next += 1;
+                }
+                let n = next;
+                next += 1;
+                n
+            });
+            slots.insert(n, (*id).clone());
+            keys.push(slot_key(app, n));
+        }
+        keys
+    }
+    pub fn toggle(&mut self, key: String) {
+        if !self.hidden.remove(&key) {
+            self.hidden.insert(key);
+        }
+    }
+}
+fn slot_key(app: &str, slot: usize) -> String {
+    format!("session:{slot}:{app}")
+}
+pub fn key(ch: &audio::Channel) -> String {
+    if ch.path.is_empty() {
+        ch.label.clone()
+    } else {
+        ch.path.to_lowercase()
+    }
+}
+#[test]
+fn restores_visibility_separately_from_orientation() {
+    let mut p = Preferences::parse("vertical\nhide System sounds\n");
+    assert!(p.hidden.contains("System sounds"));
+    p.toggle("System sounds".into());
+    assert!(p.hidden.is_empty() && p.vertical);
+}
+
+#[test]
+fn size_is_optional_and_bounded() {
+    assert_eq!(
+        Preferences::parse("vertical\nsize 640 708").size,
+        Some((640, 708))
+    );
+    for s in [
+        "horizontal",
+        "size 80 10",
+        "size 100000 460",
+        "size invalid",
+    ] {
+        assert_eq!(Preferences::parse(s).size, None);
+    }
+}
+
+#[test]
+fn signed_position_round_trips_with_existing_settings() {
+    let mut p = Preferences::parse("vertical\nhide System sounds\nsize 615 590\nfr\n");
+    assert_eq!(p.position, None);
+    p.position = Some((-1840, -65));
+    let restored = Preferences::parse(&p.encode());
+    assert_eq!(restored.position, p.position);
+    assert_eq!(restored.size, p.size);
+    assert_eq!(restored.hidden, p.hidden);
+    assert_eq!(restored.french, p.french);
+    assert!(restored.vertical);
+    assert_eq!(Preferences::parse("position 12 invalid").position, None);
+}
+
+#[test]
+fn aliases_survive_restart_and_reset_without_affecting_visibility() {
+    let mut p = Preferences::parse("hide app.exe\n");
+    p.rename("app.exe".into(), "  Jeux & vidéo  ");
+    p.rename("output:1".into(), "Casque 🎧");
+    p.rename("output:2".into(), "Bureau");
+    p.rename("output:3".into(), "a\nhide b");
+    let mut restored = Preferences::parse(&p.encode());
+    assert_eq!(restored.aliases.len(), 3);
+    assert_eq!(restored.aliases["app.exe"], "Jeux & vidéo");
+    assert_eq!(restored.aliases["output:1"], "Casque 🎧");
+    restored.rename("output:1".into(), " ");
+    assert!(!restored.aliases.contains_key("output:1"));
+    assert_eq!(restored.aliases["output:2"], "Bureau");
+    assert_eq!(restored.hidden, p.hidden);
+}
+
+#[test]
+fn shared_logical_id_preserves_distinct_aliases_through_reordering() {
+    let session = |id: &str| audio::SessionIds {
+        logical: "shared".into(),
+        instance: id.into(),
+    };
+    let (a, b, c) = (session("a"), session("b"), session("c"));
+    let mut p = Preferences::default();
+    let app = "discord.exe";
+    let keys = p.match_sessions(app, &[&a, &b]);
+    assert_ne!(keys[0], keys[1]);
+    p.rename(keys[0].clone(), "Call");
+    p.rename(keys[1].clone(), "Notifications");
+    let mut p = Preferences::parse(&p.encode());
+    let reversed = p.match_sessions(app, &[&b, &a]);
+    assert_eq!(p.aliases[&reversed[0]], "Notifications");
+    assert_eq!(p.aliases[&reversed[1]], "Call");
+    assert_eq!(p.match_sessions(app, &[&b]), [keys[1].clone()]);
+    assert_eq!(p.match_sessions(app, &[&c, &b]), keys);
+    p.rename(keys[1].clone(), "");
+    assert_eq!(p.aliases[&keys[0]], "Call");
+    assert!(!p.aliases.contains_key(&keys[1]));
+}
+#[test]
+fn logical_ids_survive_new_instances_and_missing_ids_never_share_a_key() {
+    let session = |id: &str| audio::SessionIds {
+        logical: id.into(),
+        instance: String::new(),
+    };
+    let mut p = Preferences::default();
+    let (a, b) = (session("voice"), session("music"));
+    let first = p.match_sessions("app", &[&a, &b]);
+    let second = p.match_sessions("app", &[&b, &a]);
+    assert_eq!(second, [first[1].clone(), first[0].clone()]);
+    let unknown = audio::SessionIds::default();
+    let keys = p.match_sessions("other", &[&unknown, &unknown]);
+    assert_ne!(keys[0], keys[1]);
+}

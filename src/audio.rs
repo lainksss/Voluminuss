@@ -1,4 +1,4 @@
-use crate::command::Change;
+use crate::{command::Change, events::Watch};
 use std::ptr::null;
 use windows::{
     Win32::{
@@ -10,11 +10,11 @@ use windows::{
 };
 
 // Keep all COM handles inside the callback, on the initializing thread.
-pub fn with_mixer(run: impl FnOnce(&[Channel])) -> Result<()> {
-    // SAFETY: This console thread has no UI apartment. Balance even S_FALSE.
+pub fn with_audio(run: impl FnOnce() -> Result<()>) -> Result<()> {
+    // SAFETY: The audio thread initializes COM before any window. Balance even S_FALSE.
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
-    let result = enumerate().map(|channels| run(&channels));
-    // SAFETY: All interfaces have been dropped by the consuming map above.
+    let result = run();
+    // SAFETY: All interfaces have been dropped before leaving the callback.
     unsafe { CoUninitialize() };
     result
 }
@@ -44,47 +44,66 @@ fn name(device: &IMMDevice) -> Result<String> {
     }
 }
 
-fn enumerate() -> Result<Vec<Channel>> {
+pub fn enumerate(mut watch: Option<&mut Watch>) -> Result<Vec<Channel>> {
     // SAFETY: COM is initialized and all typed interfaces stay on this thread.
     let devices: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
-    // SAFETY: Only inspect active rendering endpoints within the snapshot.
-    let (outputs, count, default) = unsafe {
-        let outputs = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
-        let count = outputs.GetCount()?;
-        let default = devices.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
-        (outputs, count, default)
-    };
-    for i in 0..count {
-        // SAFETY: Item validates the index if the endpoint disappears.
-        if let Ok(label) = unsafe { outputs.Item(i) }.and_then(|d| name(&d)) {
-            println!("  {label}");
+    if let Some(w) = watch.as_deref_mut() {
+        let _ = w.devices(&devices);
+    } else {
+        // SAFETY: Query only active endpoints while the enumerator is alive.
+        unsafe {
+            let outputs = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            for i in 0..outputs.GetCount()? {
+                if let Ok(label) = outputs.Item(i).and_then(|d| name(&d)) {
+                    println!("  {label}");
+                }
+            }
         }
     }
+    // SAFETY: Use the active COM apartment for the multimedia endpoint.
+    let default = unsafe { devices.GetDefaultAudioEndpoint(eRender, eMultimedia)? };
     // SAFETY: No activation parameters are needed for endpoint volume.
     let master = unsafe { default.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)? };
+    if let Some(w) = watch.as_deref_mut() {
+        let _ = w.master(&master);
+    }
     let mut channels = vec![Channel {
         label: name(&default).unwrap_or_else(|_| "Default output".into()),
+        // SAFETY: GetId transfers a task-allocated endpoint identifier.
+        output_id: unsafe { default.GetId().map(|id| take_string(id)).ok() },
+        session: None,
         control: Control::Master(master),
+        path: String::new(),
     }];
-    if let Err(error) = sessions(&default, &mut channels) {
+    if let Err(error) = sessions(&default, &mut channels, watch) {
         eprintln!("Session enumeration failed: {error}");
     }
     Ok(channels)
 }
 
-fn sessions(device: &IMMDevice, channels: &mut Vec<Channel>) -> Result<()> {
+fn sessions(
+    device: &IMMDevice,
+    channels: &mut Vec<Channel>,
+    mut watch: Option<&mut Watch>,
+) -> Result<()> {
     // SAFETY: Activate the manager on the current apartment and retain the
     // enumerator while querying its snapshot.
     let (list, count) = unsafe {
         let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
         let list = manager.GetSessionEnumerator()?;
         let count = list.GetCount()?;
+        if let Some(w) = watch.as_deref_mut() {
+            let _ = w.sessions(&manager);
+        }
         (list, count)
     };
     for i in 0..count {
         // SAFETY: GetSession checks the index. A session can expire mid-read.
         let session = unsafe { list.GetSession(i) }.and_then(|s| s.cast::<IAudioSessionControl2>());
+        if let (Some(w), Ok(s)) = (watch.as_deref_mut(), &session) {
+            let _ = w.session(s);
+        }
         match session.and_then(channel) {
             Ok(Some(item)) => channels.push(item),
             Ok(None) => (),
@@ -97,6 +116,7 @@ fn sessions(device: &IMMDevice, channels: &mut Vec<Channel>) -> Result<()> {
 fn channel(session: IAudioSessionControl2) -> Result<Option<Channel>> {
     // SAFETY: The session is held alive throughout these queries. GetDisplayName
     // transfers a COM string even when the friendly name is empty.
+    let mut path = String::new();
     let label = unsafe {
         if session.GetState()? == AudioSessionStateExpired {
             return Ok(None);
@@ -105,20 +125,42 @@ fn channel(session: IAudioSessionControl2) -> Result<Option<Channel>> {
             "System sounds".into()
         } else {
             let pid = session.GetProcessId()?;
+            path = process_name(pid).unwrap_or_default();
             let display = session
                 .GetDisplayName()
                 .map(|s| take_string(s))
                 .unwrap_or_default();
             let name = if display.is_empty() {
-                process_name(pid).unwrap_or_default()
+                std::path::Path::new(&path)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
             } else {
                 display
             };
             format!("{name} (PID {pid})").trim().to_owned()
         }
     };
+    // SAFETY: Both getters transfer task-allocated strings. An expired
+    // session may lose its identifiers before its volume control disappears.
+    let ids = unsafe {
+        SessionIds {
+            logical: session
+                .GetSessionIdentifier()
+                .map(|s| take_string(s))
+                .unwrap_or_default(),
+            instance: session
+                .GetSessionInstanceIdentifier()
+                .map(|s| take_string(s))
+                .unwrap_or_default(),
+        }
+    };
     Ok(Some(Channel {
+        session: Some(ids),
         label,
+        path,
+        output_id: None,
         control: Control::Session(session.cast()?),
     }))
 }
@@ -141,11 +183,20 @@ fn process_name(pid: u32) -> Result<String> {
         result?;
     }
     let path = String::from_utf16_lossy(&buffer[..length as usize]);
-    Ok(path.rsplit('\\').next().unwrap_or_default().to_owned())
+    Ok(path)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionIds {
+    pub logical: String,
+    pub instance: String,
 }
 
 pub struct Channel {
+    pub session: Option<SessionIds>,
     pub label: String,
+    pub path: String,
+    pub output_id: Option<String>,
     control: Control,
 }
 enum Control {
@@ -180,3 +231,5 @@ impl Channel {
         }
     }
 }
+
+pub mod output;
