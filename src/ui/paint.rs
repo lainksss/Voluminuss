@@ -363,39 +363,37 @@ fn render(dc: HDC, p: &Panel, area: &RECT) {
         }
         if area.bottom > px(118) && area.top < px(if p.channels.len() <= 1 { 226 } else { 160 }) {
             fill(16, 119, 354 + extra, 1, line);
-            text(
-                16,
-                123,
-                112,
-                32,
-                tr("apps"),
-                1,
-                if p.hidden { sub } else { fg },
-                0,
-            );
-            text(
-                139,
-                123,
-                117,
-                32,
-                &format!("{} ({})", tr("hidden"), p.count),
-                1,
-                if p.hidden { fg } else { sub },
-                0,
-            );
-            fill(if p.hidden { 139 } else { 16 }, 155, 32, 3, accent);
+            let active = if p.silent {
+                202
+            } else if p.hidden {
+                112
+            } else {
+                16
+            };
+            for (x, w, label) in [
+                (16, 92, tr("apps").to_owned()),
+                (112, 86, format!("{} ({})", tr("hidden"), p.count)),
+                (202, 70, tr("silent").to_owned()),
+            ] {
+                text(
+                    x,
+                    123,
+                    w,
+                    32,
+                    &label,
+                    0,
+                    if x == active { fg } else { sub },
+                    0,
+                );
+            }
+            fill(active, 155, 32, 3, accent);
             if p.max_offset() > 0 {
                 text(
-                    249 + extra,
+                    272 + extra,
                     125,
-                    57,
+                    37,
                     28,
-                    &format!(
-                        "{}–{}/{}",
-                        p.offset + 1,
-                        p.offset + p.capacity(),
-                        p.channels.len() - 1
-                    ),
+                    &format!("{}/{}", p.offset + 1, p.channels.len() - 1),
                     3,
                     sub,
                     DT_CENTER,
@@ -419,7 +417,13 @@ fn render(dc: HDC, p: &Panel, area: &RECT) {
                     166,
                     366 + extra,
                     56,
-                    tr(if p.hidden { "none" } else { "empty" }),
+                    tr(if p.silent {
+                        "noSilent"
+                    } else if p.hidden {
+                        "none"
+                    } else {
+                        "empty"
+                    }),
                     0,
                     sub,
                     DT_CENTER,
@@ -466,6 +470,23 @@ fn render(dc: HDC, p: &Panel, area: &RECT) {
                     text(x - 43, 186, 86, 18, name, 3, fg, DT_CENTER);
                 } else {
                     text(x, y - 34, 291 + extra, 22, name, 0, fg, 0);
+                }
+                if p.channels[index].is_silent() {
+                    if t.vertical {
+                        text(x - 43, 210, 86, 26, tr("waiting"), 3, sub, DT_CENTER);
+                    } else {
+                        text(
+                            x,
+                            y - 14,
+                            p.width() - x - 20,
+                            28,
+                            tr("noSession"),
+                            3,
+                            sub,
+                            0,
+                        );
+                    }
+                    continue;
                 }
                 button(
                     mx + 34,

@@ -2,6 +2,8 @@
 
 ## 1.0.0 — Candidate
 
+- Preserve session names across audio group changes, add alias recovery and list open windows without a session on the current output.
+
 - Use public GitHub releases by default and accept either official installer filename.
 - Offer an explicit switch when a different Voluminuss copy owns launch at sign-in.
 - Keep keyboard selection across audio refreshes and limit slider repaints to changed regions.

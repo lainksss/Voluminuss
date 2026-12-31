@@ -41,7 +41,7 @@ impl Preferences {
         let mut bindings = BTreeMap::<String, BTreeMap<usize, audio::SessionIds>>::new();
         for line in text.lines().filter_map(|s| s.strip_prefix("binding ")) {
             let mut fields = line.split('\t');
-            if let (Some(app), Some(slot), Some(logical), Some(instance), None) = (
+            if let (Some(app), Some(slot), Some(logical), Some(instance), group) = (
                 fields.next(),
                 fields.next(),
                 fields.next(),
@@ -52,6 +52,7 @@ impl Preferences {
                 bindings.entry(app.into()).or_default().insert(
                     slot as usize,
                     audio::SessionIds {
+                        group: group.unwrap_or_default().into(),
                         logical: logical.into(),
                         instance: instance.into(),
                     },
@@ -174,8 +175,8 @@ impl Preferences {
                     .all(|s| !s.chars().any(char::is_control))
                 {
                     data.push_str(&format!(
-                        "binding {app}\t{slot}\t{}\t{}\n",
-                        ids.logical, ids.instance
+                        "binding {app}\t{slot}\t{}\t{}\t{}\n",
+                        ids.logical, ids.instance, ids.group
                     ));
                 }
             }
@@ -218,7 +219,16 @@ impl Preferences {
         });
         for (app, rows) in groups {
             let ids: Vec<_> = rows.iter().map(|(_, ids)| *ids).collect();
+            let named = self.bindings.get(&app).is_some_and(|slots| {
+                slots
+                    .keys()
+                    .any(|n| self.aliases.contains_key(&slot_key(&app, *n)))
+            });
+            let before = named.then(|| self.bindings[&app].clone());
             let names = self.match_sessions(&app, &ids);
+            if let Some(old) = before {
+                migrated |= old != self.bindings[&app];
+            }
             if let Some(old) = self.aliases.remove(&app) {
                 self.aliases.entry(names[0].clone()).or_insert(old);
                 migrated = true;
@@ -234,23 +244,37 @@ impl Preferences {
         let slots = self.bindings.entry(app.into()).or_default();
         let mut assigned = vec![None; ids.len()];
         let mut used = BTreeSet::new();
-        // Reserve all exact matches before a new row can claim a sibling's
-        // slot. Logical IDs can be shared, instance IDs are more specific.
-        for instance in [true, false] {
-            for (id, slot) in ids.iter().zip(&mut assigned) {
-                if slot.is_some() {
+        // A shared logical ID is insufficient when several sibling sessions
+        // were recreated. Resolve only one-to-one matches in each pass.
+        for pass in 0..3 {
+            fn identity(id: &audio::SessionIds, pass: u8) -> &str {
+                match pass {
+                    0 => &id.instance,
+                    1 => &id.group,
+                    _ => &id.logical,
+                }
+            }
+
+            for (i, id) in ids.iter().enumerate() {
+                if assigned[i].is_some() {
                     continue;
                 }
-                if let Some((&n, _)) = slots.iter().find(|(n, old)| {
-                    !used.contains(*n)
-                        && if instance {
-                            !id.instance.is_empty() && id.instance == old.instance
-                        } else {
-                            !id.logical.is_empty() && id.logical == old.logical
-                        }
-                }) {
+                let value = identity(id, pass);
+                if value.is_empty()
+                    || ids.iter().enumerate().any(|(j, other)| {
+                        j != i && assigned[j].is_none() && identity(other, pass) == value
+                    })
+                {
+                    continue;
+                }
+                let mut candidates = slots
+                    .iter()
+                    .filter(|(n, old)| !used.contains(*n) && identity(old, pass) == value);
+                if let Some((&n, _)) = candidates.next()
+                    && candidates.next().is_none()
+                {
                     used.insert(n);
-                    *slot = Some(n);
+                    assigned[i] = Some(n);
                 }
             }
         }
@@ -258,7 +282,10 @@ impl Preferences {
         let mut keys = Vec::with_capacity(ids.len());
         for (id, slot) in ids.iter().zip(assigned) {
             let n = slot.unwrap_or_else(|| {
-                while used.contains(&next) {
+                while used.contains(&next)
+                    || ((slots.len() > 1 || ids.len() > 1)
+                        && self.aliases.contains_key(&slot_key(app, next)))
+                {
                     next += 1;
                 }
                 let n = next;
@@ -269,6 +296,29 @@ impl Preferences {
             keys.push(slot_key(app, n));
         }
         keys
+    }
+    pub fn sibling_names(&self, app: &str, current: &str) -> Vec<(String, String)> {
+        self.bindings
+            .get(app)
+            .into_iter()
+            .flat_map(|slots| slots.keys())
+            .filter_map(|slot| {
+                let key = slot_key(app, *slot);
+                if key == current {
+                    return None;
+                }
+                Some((key.clone(), self.aliases.get(&key)?.clone()))
+            })
+            .collect()
+    }
+    pub fn swap_names(&mut self, a: &str, b: &str) {
+        let first = self.aliases.remove(a);
+        if let Some(second) = self.aliases.remove(b) {
+            self.aliases.insert(a.into(), second);
+        }
+        if let Some(first) = first {
+            self.aliases.insert(b.into(), first);
+        }
     }
     pub fn toggle(&mut self, key: String) {
         if !self.hidden.remove(&key) {
@@ -344,6 +394,7 @@ fn aliases_survive_restart_and_reset_without_affecting_visibility() {
 #[test]
 fn shared_logical_id_preserves_distinct_aliases_through_reordering() {
     let session = |id: &str| audio::SessionIds {
+        group: String::new(),
         logical: "shared".into(),
         instance: id.into(),
     };
@@ -367,6 +418,7 @@ fn shared_logical_id_preserves_distinct_aliases_through_reordering() {
 #[test]
 fn logical_ids_survive_new_instances_and_missing_ids_never_share_a_key() {
     let session = |id: &str| audio::SessionIds {
+        group: String::new(),
         logical: id.into(),
         instance: String::new(),
     };
@@ -399,4 +451,27 @@ fn automatic_check_survives_restart() {
     assert_eq!(u.last_success, Some(50));
     assert!(!u.show("v1.2.0", false));
     assert!(!Preferences::parse("updates-off").updates.due(999999));
+}
+#[test]
+fn recreated_groups_and_ambiguous_siblings_do_not_steal_names() {
+    let make = |i: &str, g: &str| audio::SessionIds {
+        instance: i.into(),
+        logical: "shared".into(),
+        group: g.into(),
+    };
+    let mut p = Preferences::default();
+    let app = "chat";
+    let keys = p.match_sessions(app, &[&make("a", "A"), &make("b", "B")]);
+    p.rename(keys[0].clone(), "Call");
+    p.rename(keys[1].clone(), "Notif");
+    let mut p = Preferences::parse(&p.encode());
+    let first = p.match_sessions(app, &[&make("new-b", "B")]);
+    assert_eq!(first[0], keys[1]);
+    let reversed = p.match_sessions(app, &[&make("new-b", "B"), &make("new-a", "A")]);
+    assert_eq!(reversed, [keys[1].clone(), keys[0].clone()]);
+    let unknown = p.match_sessions(app, &[&make("c", "C"), &make("d", "D")]);
+    assert!(unknown.iter().all(|k| !p.aliases.contains_key(k)));
+    p.swap_names(&unknown[0], &keys[0]);
+    assert_eq!(p.aliases[&unknown[0]], "Call");
+    assert_eq!(p.sibling_names(app, &unknown[0]).len(), 1);
 }

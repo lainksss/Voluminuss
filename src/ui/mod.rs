@@ -64,6 +64,7 @@ struct Panel {
     vertical: bool,
     prefs: prefs::Preferences,
     hidden: bool,
+    silent: bool,
     count: usize,
     icons: Vec<std::cell::OnceCell<paint::Icon>>,
     dark: bool,
@@ -220,6 +221,9 @@ impl Panel {
         }
     }
     fn read_row(&self, index: usize) -> Option<(u8, bool)> {
+        if self.channels[index].is_silent() {
+            return None;
+        }
         let mut value = self.channels[index].read().ok()?;
         let first = self.siblings.partition_point(|(row, _)| *row < index);
         for (row, ch) in &self.siblings[first..] {
@@ -291,10 +295,17 @@ impl Panel {
             }
             hidden == self.hidden
         });
+        if self.silent && !self.channels.is_empty() {
+            let mut seen: std::collections::BTreeSet<_> =
+                self.channels.iter().skip(1).map(prefs::key).collect();
+            seen.extend(self.prefs.hidden.iter().cloned());
+            self.channels.truncate(1);
+            self.channels.extend(shell::without_session(seen));
+        }
         let (keys, migrated) = self.prefs.session_keys(&self.channels);
         self.session_keys = keys;
         self.siblings.clear();
-        if self.prefs.grouped {
+        if self.prefs.grouped && !self.silent {
             self.session_keys.truncate(1);
             self.group();
             self.siblings.sort_unstable_by_key(|(row, _)| *row);
@@ -400,6 +411,7 @@ impl Panel {
     }
     fn hide(&mut self, h: HWND, index: usize) {
         if index > 0
+            && !self.silent
             && let Some(ch) = self.channels.get(index)
         {
             self.prefs.toggle(prefs::key(ch));
@@ -408,11 +420,19 @@ impl Panel {
         }
     }
     fn tab(&mut self, h: HWND, hidden: bool) {
-        if self.hidden == hidden && self.watch.is_some() {
+        if !self.silent && self.hidden == hidden && self.watch.is_some() {
             self.scroll(-(self.offset as isize));
             return;
         }
+        self.silent = false;
         self.hidden = hidden;
+        self.offset = 0;
+        self.refresh(h);
+    }
+    fn silent_tab(&mut self, h: HWND) {
+        self.hidden = false;
+        self.silent = true;
+        self.focus = 0;
         self.offset = 0;
         self.refresh(h);
     }
@@ -451,7 +471,8 @@ impl Panel {
                 }
             }
             0x48 => self.hide(h, self.focus),
-            0x54 => self.tab(h, !self.hidden),
+            0x54 if self.hidden => self.silent_tab(h),
+            0x54 => self.tab(h, !self.silent),
             0x4f => shell::outputs(h, self),
             VK_F5 => self.refresh(h),
             0x56 => self.layout(),
@@ -488,8 +509,10 @@ impl Panel {
         if (122..158).contains(&y) {
             if x >= self.width() - 80 {
                 self.scroll(if x < self.width() - 44 { -1 } else { 1 })
-            } else if x < 238 {
-                self.tab(h, x >= 130)
+            } else if x < 198 {
+                self.tab(h, x >= 108)
+            } else if x < 270 {
+                self.silent_tab(h);
             }
             return;
         }
@@ -508,7 +531,7 @@ impl Panel {
                 self.mute();
                 return;
             }
-            if self.track(slot).contains(x, y) {
+            if !self.channels[index].is_silent() && self.track(slot).contains(x, y) {
                 self.focus = index;
                 self.dragging = true;
                 // SAFETY: Capture stays on the UI thread until button up or capture loss.
@@ -661,6 +684,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                     } else {
                         if p.settings.take().is_none() {
                             p.hidden = false;
+                            p.silent = false;
                         }
                         p.refresh(h);
                     }
@@ -1007,6 +1031,26 @@ fn live_alias_migration_keeps_a_single_copy_and_independent_rows() -> windows::c
             assert_eq!(rename::label(&p, i), name);
             assert_eq!(rename::label(&p, 1), "Legacy");
         }
+        Ok(())
+    })
+}
+
+#[test]
+#[ignore = "requires a desktop and a render endpoint"]
+fn silent_tab_is_read_only_and_returns_to_the_mixer() -> windows::core::Result<()> {
+    audio::with_audio(|| {
+        let mut p = Panel::default();
+        p.refresh(null_mut());
+        assert!(!p.channels.is_empty());
+        p.key(null_mut(), 0x54);
+        assert!(p.hidden);
+        p.key(null_mut(), 0x54);
+        assert!(p.silent && !p.hidden);
+        assert!(p.channels.iter().skip(1).all(audio::Channel::is_silent));
+        assert!(p.levels.iter().skip(1).all(Option::is_none));
+        p.key(null_mut(), 0x54);
+        assert!(!p.silent && !p.hidden);
+        assert!(p.channels.iter().all(|ch| !ch.is_silent()));
         Ok(())
     })
 }

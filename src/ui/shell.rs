@@ -489,3 +489,36 @@ fn saved_position_stays_inside_the_available_desktop() {
     assert_eq!(constrain(&area, (1800, 990), 388, 460), (-388, 580));
     assert_eq!(constrain(&area, (-3000, -800), 388, 460), (-1920, 0));
 }
+
+// Query top-level application windows only on the explicit silent-apps tab.
+pub(super) fn without_session(mut seen: std::collections::BTreeSet<String>) -> Vec<audio::Channel> {
+    unsafe extern "system" fn collect(h: HWND, param: LPARAM) -> i32 {
+        // SAFETY: EnumWindows runs synchronously. The caller owns the PID set.
+        unsafe {
+            if IsWindowVisible(h) != 0
+                && GetWindow(h, GW_OWNER).is_null()
+                && GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize == 0
+                && GetWindowTextLengthW(h) > 0
+            {
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, &mut pid);
+                if pid != 0 && pid != std::process::id() {
+                    (*(param as *mut std::collections::BTreeSet<u32>)).insert(pid);
+                }
+            }
+        }
+        1
+    }
+    let mut ids = std::collections::BTreeSet::<u32>::new();
+    // SAFETY: The callback cannot outlive this local set.
+    unsafe {
+        EnumWindows(Some(collect), std::ptr::from_mut(&mut ids) as LPARAM);
+    }
+    let mut rows: Vec<_> = ids
+        .into_iter()
+        .filter_map(audio::Channel::silent)
+        .filter(|ch| seen.insert(prefs::key(ch)))
+        .collect();
+    rows.sort_by_cached_key(|ch| ch.label.to_lowercase());
+    rows
+}

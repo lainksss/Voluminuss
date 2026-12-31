@@ -20,7 +20,7 @@ The format is UTF-8 with one record per line. In the table, `TAB` denotes a lite
 | `position x y` | Signed top-left desktop coordinates |
 | `hide application` | Visibility shared by an executable's sessions |
 | `alias key TAB label` | Custom output or session name |
-| `binding application TAB slot TAB logical TAB instance` | Session matching data for an application with a custom name |
+| `binding application TAB slot TAB logical TAB instance TAB group` | Session matching data for an application with a custom name |
 
 The file can contain local paths, Windows identifiers and user-entered labels. Redact those fields before sharing a bug report. Changing a volume or mute flag does not write this file.
 
@@ -28,8 +28,8 @@ The file can contain local paths, Windows identifiers and user-entered labels. R
 
 1. An output alias uses `output:` followed by the endpoint ID. Two devices with identical display names can have different aliases.
 2. An application is grouped by lowercased executable path. The channel label is the fallback when the path is unavailable. A fallback containing a process ID may change after restart.
-3. Within an application, all matching live instance IDs reserve their slots first. Logical identifiers are matched next. Remaining rows receive unused slots in enumeration order.
-4. A session alias uses `session:<slot>:<application>`. A legacy application-wide name migrates once to the first matching row. If Windows recreates two indistinguishable sessions, their names can swap.
+3. Within an application, all matching live instance IDs reserve their slots first. Unique audio group GUIDs come next, then unique logical identifiers. Legacy records without a group still load.
+4. A session alias uses `session:<slot>:<application>`. A legacy application-wide name migrates once to the first matching row. When multiple recreated sessions remain ambiguous, saved names stay available in the context menu instead of being assigned by enumeration order.
 
 For example, rename two sessions of the same application to Call and Alerts. A refresh in reversed order should preserve both names while the instances remain alive. Resetting Call removes only its alias. The eye still hides both sessions.
 

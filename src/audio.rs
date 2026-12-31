@@ -91,11 +91,11 @@ fn sessions(
     // enumerator while querying its snapshot.
     let (list, count) = unsafe {
         let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
-        let list = manager.GetSessionEnumerator()?;
-        let count = list.GetCount()?;
         if let Some(w) = watch.as_deref_mut() {
             let _ = w.sessions(&manager);
         }
+        let list = manager.GetSessionEnumerator()?;
+        let count = list.GetCount()?;
         (list, count)
     };
     for i in 0..count {
@@ -146,6 +146,12 @@ fn channel(session: IAudioSessionControl2) -> Result<Option<Channel>> {
     // session may lose its identifiers before its volume control disappears.
     let ids = unsafe {
         SessionIds {
+            group: session
+                .GetGroupingParam()
+                .ok()
+                .filter(|v| *v != windows_core::GUID::zeroed())
+                .map(|v| format!("{v:?}"))
+                .unwrap_or_default(),
             logical: session
                 .GetSessionIdentifier()
                 .map(|s| take_string(s))
@@ -188,6 +194,7 @@ fn process_name(pid: u32) -> Result<String> {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionIds {
+    pub group: String,
     pub logical: String,
     pub instance: String,
 }
@@ -200,15 +207,38 @@ pub struct Channel {
     control: Control,
 }
 enum Control {
+    Silent,
     Master(IAudioEndpointVolume),
     Session(ISimpleAudioVolume),
 }
 
 impl Channel {
+    pub fn silent(pid: u32) -> Option<Self> {
+        let path = process_name(pid).ok()?;
+        let label = std::path::Path::new(&path)
+            .file_stem()?
+            .to_string_lossy()
+            .into_owned();
+        Some(Self {
+            session: None,
+            output_id: None,
+            label,
+            path,
+            control: Control::Silent,
+        })
+    }
+    pub fn is_silent(&self) -> bool {
+        matches!(self.control, Control::Silent)
+    }
     pub fn read(&self) -> Result<(u8, bool)> {
         // SAFETY: Each handle retains its COM interface until this call returns.
         let (level, muted) = unsafe {
             match &self.control {
+                Control::Silent => {
+                    return Err(windows_core::Error::from_hresult(
+                        windows::Win32::Foundation::E_NOTIMPL,
+                    ));
+                }
                 Control::Master(m) => (m.GetMasterVolumeLevelScalar()?, m.GetMute()?),
                 Control::Session(s) => (s.GetMasterVolume()?, s.GetMute()?),
             }
@@ -221,6 +251,9 @@ impl Channel {
         // default event context. Never resolve a stale index to a new session.
         unsafe {
             match (&self.control, change) {
+                (Control::Silent, _) => Err(windows_core::Error::from_hresult(
+                    windows::Win32::Foundation::E_NOTIMPL,
+                )),
                 (Control::Master(m), Change::Volume(v)) => {
                     m.SetMasterVolumeLevelScalar(v.scalar(), null())
                 }

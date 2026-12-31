@@ -71,7 +71,7 @@ impl IAudioSessionEvents_Impl for Listener_Impl {
         Ok(())
     }
     fn OnGroupingParamChanged(&self, _: *const GUID, _: *const GUID) -> Result<()> {
-        Ok(())
+        self.post(RELOAD)
     }
     fn OnStateChanged(&self, state: AudioSessionState) -> Result<()> {
         if state == AudioSessionStateExpired {

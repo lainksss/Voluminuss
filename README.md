@@ -38,13 +38,17 @@ Click the tray icon to open the panel. Click outside or press Escape to dismiss 
 | Toggle mute | Click the speaker | Space or Enter |
 | Rename a session or output | Right-click the control and choose Rename | F2, then Enter |
 | Hide or restore an application | Click the eye | H |
-| Switch between visible and hidden applications | Select the tab | T |
+| Cycle through Apps, Hidden and No audio | Select the tab | T |
 | Change slider orientation | Use the top-right button | V |
 | Expand or restore | Click the square button | F11 |
 | Refresh the snapshot | Right-click the tray icon and choose Refresh | F5 |
 | Open settings | Click the gear | Comma |
 
 Drag the output heading to move the panel or an edge to resize it. The mixer remembers the position and dimensions. Each session has its own alias, volume and mute state. Visibility applies to the whole application. Clear an alias to restore the original label.
+
+The **No audio** tab lists open application windows without an audio session on the selected output. These rows have no volume control. Start playback and look under Apps. Press F5 to refresh. Apps using another output may appear under No audio for this device.
+
+Right-click a session to swap its name with another session of the same application or recover an unmatched saved name. This leaves both volumes unchanged.
 
 ## Settings
 

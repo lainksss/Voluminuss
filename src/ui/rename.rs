@@ -74,7 +74,9 @@ pub fn start(h: HWND, p: &mut Panel, id: String, name: &str) {
     }
 }
 pub fn edit_channel(h: HWND, p: &mut Panel, index: usize) {
-    if let Some(ch) = p.channels.get(index) {
+    if let Some(ch) = p.channels.get(index)
+        && !ch.is_silent()
+    {
         let id = p.session_keys[index].clone();
         let name = original(ch).to_owned();
         start(h, p, id, &name);
@@ -151,7 +153,15 @@ pub fn context(h: HWND, p: &mut Panel, x: i32, y: i32) {
         shell::menu(h, p);
         return;
     };
+    if p.channels[index].is_silent() {
+        return;
+    }
     let id = p.session_keys[index].clone();
+    let siblings = if index > 0 && !p.prefs.grouped {
+        p.prefs.sibling_names(&prefs::key(&p.channels[index]), &id)
+    } else {
+        Vec::new()
+    };
     // SAFETY: The menu is private to this call. No borrowed text survives AppendMenuW.
     unsafe {
         let menu = CreatePopupMenu();
@@ -161,6 +171,15 @@ pub fn context(h: HWND, p: &mut Panel, x: i32, y: i32) {
         AppendMenuW(menu, MF_STRING, 1, wide(tr("rename")).as_ptr());
         if p.prefs.aliases.contains_key(&id) {
             AppendMenuW(menu, MF_STRING, 2, wide(tr("resetName")).as_ptr());
+        }
+        for (i, (_, name)) in siblings.iter().enumerate() {
+            let action = if p.prefs.aliases.contains_key(&id) {
+                "swapAlias"
+            } else {
+                "useAlias"
+            };
+            let item = format!("{} « {} »", tr(action), name.replace('&', "&&"));
+            AppendMenuW(menu, MF_STRING, i + 3, wide(&item).as_ptr());
         }
         let mut pt = POINT::default();
         GetCursorPos(&mut pt);
@@ -179,6 +198,12 @@ pub fn context(h: HWND, p: &mut Panel, x: i32, y: i32) {
             2 => {
                 p.prefs.aliases.remove(&id);
                 p.save();
+            }
+            n if n >= 3 => {
+                if let Some((other, _)) = siblings.get(n as usize - 3) {
+                    p.prefs.swap_names(&id, other);
+                    p.save();
+                }
             }
             _ => (),
         }
