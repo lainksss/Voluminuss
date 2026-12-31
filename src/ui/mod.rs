@@ -1,6 +1,8 @@
 mod paint;
 mod prefs;
+mod releases;
 mod rename;
+const RELEASE: u32 = WM_APP + 6;
 mod settings;
 mod shell;
 const SETTINGS: u32 = WM_APP + 5;
@@ -49,6 +51,7 @@ fn tr(key: &str) -> &'static str {
 
 #[derive(Default)]
 struct Panel {
+    releases: releases::Checks,
     settings: Option<settings::Page>,
     siblings: Vec<(usize, audio::Channel)>,
     editor: Option<rename::Editor>,
@@ -435,6 +438,8 @@ impl Panel {
         if y > self.footer() {
             if x > self.width() - 50 {
                 post(h, SETTINGS)
+            } else if self.releases.tag.is_some() && self.notice.is_none() && !self.error {
+                self.release_menu(h);
             } else {
                 shell::settings();
             }
@@ -488,7 +493,8 @@ fn post(h: HWND, msg: u32) {
 // Replay audio messages once the outer handler releases the panel, otherwise
 // a swallowed notification would leave its pending bit set indefinitely.
 thread_local! {
-    static DEFERRED:std::cell::Cell<(bool,bool)>=const{std::cell::Cell::new((false,false))};
+    static DEFERRED_RELEASE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+static DEFERRED:std::cell::Cell<(bool,bool)>=const{std::cell::Cell::new((false,false))};
 }
 fn defer_audio(msg: u32) -> bool {
     let (levels, reload) = DEFERRED.get();
@@ -532,6 +538,10 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
         let mut outer = false;
         let result = PANEL.with(|cell| {
             let Ok(mut p) = cell.try_borrow_mut() else {
+                if msg == RELEASE {
+                    DEFERRED_RELEASE.set(true);
+                    return Some(0);
+                }
                 return defer_audio(msg).then_some(0);
             };
             outer = true;
@@ -587,7 +597,14 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                     paint::draw(h, &p);
                     return Some(0);
                 }
+                RELEASE => {
+                    p.receive_release();
+                    if IsWindowVisible(h) == 0 {
+                        return Some(0);
+                    }
+                }
                 OPEN | SETTINGS => {
+                    p.check_release(h, false);
                     rename::finish(h, &mut p, false);
                     p.dark = p.prefs.dark.unwrap_or_else(paint::dark);
                     p.hover = None;
@@ -692,6 +709,9 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
             Some(0)
         });
         if outer {
+            if DEFERRED_RELEASE.take() {
+                post(h, RELEASE);
+            }
             let (levels, reload) = DEFERRED.take();
             if levels {
                 post(h, events::LEVELS);

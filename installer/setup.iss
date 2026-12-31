@@ -37,6 +37,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [CustomMessages]
+en.Updates=Check GitHub for updates automatically (at most once a day)
+fr.Updates=Vérifier les mises à jour sur GitHub (une fois par jour maximum)
 en.Startup=Start %1 at sign-in
 fr.Startup=Lancer %1 à l’ouverture de session
 en.RemovePrefs=Also delete your saved settings, names and hidden applications?
@@ -45,7 +47,11 @@ en.Busy=Quit Voluminuss from the notification area and try again.
 fr.Busy=Quittez Voluminuss depuis la zone de notification et réessayez.
 
 [Tasks]
+Name: "updates"; Description: "{cm:Updates}"; Check: FirstInstall
 Name: "startup"; Description: "{cm:Startup,{#Product}}"; Check: OfferStartup
+
+[Registry]
+Root: HKCU; Subkey: "Software\{#Product}"; ValueType: dword; ValueName: "NoAutoUpdates"; ValueData: "1"; Tasks: not updates; Check: FirstInstall; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Files]
 Source: "..\target\release\voluminuss.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -82,6 +88,11 @@ var
 begin
   Result := not RegValueExists(HKCU, RunKey, Name) or
     (RegQueryStringValue(HKCU, RunKey, Name, Value) and (Value = StartupCommand));
+end;
+
+function FirstInstall: Boolean;
+begin
+  Result := not Upgrading;
 end;
 
 function OfferStartup: Boolean;

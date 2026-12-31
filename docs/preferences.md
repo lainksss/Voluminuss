@@ -48,4 +48,4 @@ Grouped mode resolves session slots before combining controls by application. It
 
 Launch at sign-in reads the current user's `Software\Microsoft\Windows\CurrentVersion\Run` value named `Voluminuss`. Only an explicit toggle registers or removes the quoted executable path followed by `--tray`. A conflicting command or unsupported path disables the setting. Windows startup policy may still prevent launch. If the tray icon cannot be created the mixer opens normally.
 
-The About section uses the Cargo package version and opens fixed GitHub links in the default browser. There is no update timer or background network request.
+The About section uses the Cargo package version and opens fixed GitHub links in the default browser. See [update checks](updates.md) for automatic requests and stored state.

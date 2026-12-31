@@ -46,7 +46,13 @@ Choose system, French or English language, system, light or dark theme, slider o
 
 Sessions are separate by default. Grouping shows the highest session level per application. Moving a grouped slider sets all its sessions to the selected level. Group names are independent of individual aliases.
 
-Launch at sign-in is optional. Enable it from the executable you intend to keep and disable it before moving the file. The About section opens GitHub only on request.
+Launch at sign-in is optional. Enable it from the executable you intend to keep and disable it before moving the file. Open Settings → About → Updates to check now, toggle automatic checks or view the last successful check.
+
+## Updates
+
+By default, the mixer checks GitHub at startup or when opened, at most once per 24 hours. You can disable this during first installation or in Settings. A newer stable release appears in the mixer. Open its official page to download and run the installer yourself, choose Later, or skip that version. Manual checks include skipped versions.
+
+Private builds require GitHub CLI installed in its standard location and an authorized account. Run `gh auth login --hostname github.com` separately and sign in to GitHub in your browser. The mixer works offline. See [update behavior](docs/updates.md).
 
 ## Development
 

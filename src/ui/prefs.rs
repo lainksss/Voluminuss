@@ -18,6 +18,7 @@ pub(super) struct Preferences {
     pub hide_levels: bool,
     pub step: Option<u8>,
     pub grouped: bool,
+    pub updates: crate::updates::Preferences,
     pub french: Option<bool>,
 }
 fn location() -> io::Result<PathBuf> {
@@ -27,7 +28,14 @@ fn location() -> io::Result<PathBuf> {
 impl Preferences {
     pub fn load() -> Self {
         let text = location().and_then(fs::read_to_string).unwrap_or_default();
-        Self::parse(&text)
+        let mut prefs = Self::parse(&text);
+        if !text
+            .lines()
+            .any(|l| matches!(l, "updates-off" | "updates-on"))
+        {
+            prefs.updates.disabled = super::settings::installer_disabled_updates();
+        }
+        prefs
     }
     fn parse(text: &str) -> Self {
         let mut bindings = BTreeMap::<String, BTreeMap<usize, audio::SessionIds>>::new();
@@ -50,7 +58,14 @@ impl Preferences {
                 );
             }
         }
+        let field = |key: &str| text.lines().find_map(|s| s.strip_prefix(key));
         Self {
+            updates: crate::updates::Preferences {
+                disabled: text.lines().any(|s| s == "updates-off"),
+                last_attempt: field("attempt ").and_then(|v| v.parse().ok()),
+                last_success: field("success ").and_then(|v| v.parse().ok()),
+                ignored: field("ignore ").map(String::from),
+            },
             bindings,
             aliases: text
                 .lines()
@@ -107,6 +122,21 @@ impl Preferences {
         } else {
             "horizontal\n"
         });
+        let u = &self.updates;
+        if u.disabled {
+            data.push_str("updates-off\n");
+        } else {
+            data.push_str("updates-on\n");
+        }
+        if let Some(time) = u.last_attempt {
+            data.push_str(&format!("attempt {time}\n"));
+        }
+        if let Some(time) = u.last_success {
+            data.push_str(&format!("success {time}\n"));
+        }
+        if let Some(tag) = &u.ignored {
+            data.push_str(&format!("ignore {tag}\n"));
+        }
         if let Some(dark) = self.dark {
             data.push_str(if dark { "dark\n" } else { "light\n" });
         }
@@ -360,4 +390,13 @@ fn settings_round_trip_and_default_to_independent_controls() {
     assert_eq!(restored.step, Some(5));
     assert!(restored.grouped && restored.hide_levels);
     assert_eq!(restored.aliases["session:0:app"], "Call");
+}
+#[test]
+fn automatic_check_survives_restart() {
+    let p = Preferences::parse("attempt 100\nsuccess 50\nignore v1.2.0\n");
+    let u = Preferences::parse(&p.encode()).updates;
+    assert!(!u.due(50) && !u.due(86499) && u.due(86500));
+    assert_eq!(u.last_success, Some(50));
+    assert!(!u.show("v1.2.0", false));
+    assert!(!Preferences::parse("updates-off").updates.due(999999));
 }

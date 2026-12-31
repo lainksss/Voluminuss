@@ -5,6 +5,7 @@ mod command;
 mod events;
 mod ui;
 
+mod updates;
 fn main() -> windows::core::Result<()> {
     audio::with_audio(|| {
         if matches!(

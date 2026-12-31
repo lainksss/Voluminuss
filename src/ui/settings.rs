@@ -84,7 +84,7 @@ pub const ROWS: [(&str, i32); 9] = [
     ("step", 310),
     ("group", 346),
     ("repo", 404),
-    ("versions", 440),
+    ("updates", 440),
 ];
 pub const BACK: usize = ROWS.len();
 pub fn hit(p: &Panel, x: i32, y: i32) -> Option<usize> {
@@ -180,12 +180,9 @@ pub fn activate(h: HWND, p: &mut Panel, row: usize) {
         }
         4 => p.prefs.hide_levels = !p.prefs.hide_levels,
         6 => p.prefs.grouped = !p.prefs.grouped,
-        7 | 8 => {
-            let url = if row == 7 {
-                w!("https://github.com/lainksss/Voluminuss")
-            } else {
-                w!("https://github.com/lainksss/Voluminuss/releases")
-            };
+        8 => return p.release_menu(h),
+        7 => {
+            let url = w!("https://github.com/lainksss/Voluminuss");
             // SAFETY: Only fixed repository URLs are opened on explicit activation.
             if unsafe { ShellExecuteW(h, w!("open"), url, null(), null(), SW_SHOWNORMAL) } as isize
                 <= 32
@@ -268,4 +265,21 @@ fn sign_in_command_quotes_the_path_and_starts_in_the_tray() {
             std::env::current_exe().unwrap().display()
         ))
     );
+}
+pub(super) fn installer_disabled_updates() -> bool {
+    let mut disabled = 0u32;
+    let mut bytes = 4;
+    // SAFETY: The output buffer holds exactly one DWORD. Missing values enable automatic checks.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Voluminuss"),
+            w!("NoAutoUpdates"),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&mut disabled as *mut u32).cast(),
+            &mut bytes,
+        ) == ERROR_SUCCESS
+            && disabled == 1
+    }
 }

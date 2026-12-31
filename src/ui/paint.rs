@@ -194,7 +194,21 @@ fn render(dc: HDC, p: &Panel) {
                 if page.focus == Some(i) {
                     fill(14, y - 11, 3, 22, accent);
                 }
-                text(26, y - 15, w - 146, 30, tr(key), 0, fg, DT_LEFT);
+                if i == 8 {
+                    let caption = p.releases.caption();
+                    text(
+                        26,
+                        y - 15,
+                        w - 82,
+                        30,
+                        &caption,
+                        0,
+                        if p.releases.tag.is_some() { accent } else { fg },
+                        DT_LEFT,
+                    );
+                } else {
+                    text(26, y - 15, w - 146, 30, tr(key), 0, fg, DT_LEFT);
+                }
                 match i {
                     1 | 4 | 6 => {
                         let enabled = match i {
@@ -456,18 +470,39 @@ fn render(dc: HDC, p: &Panel) {
             );
         }
         fill(0, p.footer(), p.width(), 1, line);
-        text(16, p.footer() + 1, 24, 43, "\u{e8a7}", 2, sub, 0);
-        text(
-            42,
-            p.footer() + 1,
-            285 + extra,
-            43,
-            tr(p.notice
-                .unwrap_or(if p.error { "error" } else { "settings" })),
-            0,
-            fg,
-            0,
-        );
+        if let Some(tag) = &p.releases.tag
+            && p.notice.is_none()
+            && !p.error
+        {
+            text(
+                16,
+                p.footer() + 1,
+                p.width() - 72,
+                43,
+                &format!(
+                    "{} · v{} → {}",
+                    tr("available"),
+                    env!("CARGO_PKG_VERSION"),
+                    tag
+                ),
+                1,
+                accent,
+                DT_LEFT,
+            );
+        } else {
+            text(16, p.footer() + 1, 24, 43, "\u{e8a7}", 2, sub, 0);
+            text(
+                42,
+                p.footer() + 1,
+                285 + extra,
+                43,
+                tr(p.notice
+                    .unwrap_or(if p.error { "error" } else { "settings" })),
+                0,
+                fg,
+                0,
+            );
+        }
         button(360 + extra, p.footer() + 22, "\u{e713}", fg);
         for f in fonts {
             DeleteObject(f);

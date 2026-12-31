@@ -230,6 +230,7 @@ pub fn run() -> windows::core::Result<()> {
             LANGUAGE.set(p.prefs.french);
             p.vertical = p.prefs.vertical;
             p.tray = notify(h, NIM_ADD);
+            p.check_release(h, false);
             if !silent || !p.tray {
                 post(h, OPEN);
             }
