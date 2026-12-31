@@ -29,9 +29,18 @@ Click the tray icon to open the panel. Click outside or press Escape to dismiss 
 | Switch between visible and hidden applications | Select the tab | T |
 | Change slider orientation | Use the top-right button | V |
 | Expand or restore | Click the square button | F11 |
-| Refresh the snapshot | Open the gear menu | F5 |
+| Refresh the snapshot | Right-click the tray icon and choose Refresh | F5 |
+| Open settings | Click the gear | Comma |
 
 Drag the output heading to move the panel or an edge to resize it. The mixer remembers the position and dimensions. Each session has its own alias, volume and mute state. Visibility applies to the whole application. Clear an alias to restore the original label.
+
+## Settings
+
+Choose system, French or English language, system, light or dark theme, slider orientation, percentage visibility and keyboard steps of 1, 2, 5 or 10 percentage points. Press Escape to return to the mixer. The sound settings link still opens Windows.
+
+Sessions are separate by default. Grouping shows the highest session level per application. Moving a grouped slider sets all its sessions to the selected level. Group names are independent of individual aliases.
+
+Launch at sign-in is optional. Enable it from the executable you intend to keep and disable it before moving the file. The About section opens GitHub only on request.
 
 ## Development
 

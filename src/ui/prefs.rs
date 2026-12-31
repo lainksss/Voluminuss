@@ -14,6 +14,10 @@ pub(super) struct Preferences {
     pub vertical: bool,
     pub position: Option<(i32, i32)>,
     pub size: Option<(i32, i32)>,
+    pub dark: Option<bool>,
+    pub hide_levels: bool,
+    pub step: Option<u8>,
+    pub grouped: bool,
     pub french: Option<bool>,
 }
 fn location() -> io::Result<PathBuf> {
@@ -64,6 +68,17 @@ impl Preferences {
                 let (w, h) = (w.parse().ok()?, h.parse().ok()?);
                 ((WIDTH..=32767).contains(&w) && (274..=32767).contains(&h)).then_some((w, h))
             }),
+            dark: text.lines().find_map(|s| match s {
+                "dark" => Some(true),
+                "light" => Some(false),
+                _ => None,
+            }),
+            hide_levels: text.lines().any(|s| s == "hide-levels"),
+            grouped: text.lines().any(|s| s == "grouped"),
+            step: text
+                .lines()
+                .find_map(|s| s.strip_prefix("step ")?.parse().ok())
+                .filter(|n| matches!(n, 2 | 5 | 10)),
             french: text.lines().find_map(|s| match s {
                 "fr" => Some(true),
                 "en" => Some(false),
@@ -92,6 +107,18 @@ impl Preferences {
         } else {
             "horizontal\n"
         });
+        if let Some(dark) = self.dark {
+            data.push_str(if dark { "dark\n" } else { "light\n" });
+        }
+        if self.hide_levels {
+            data.push_str("hide-levels\n");
+        }
+        if self.grouped {
+            data.push_str("grouped\n");
+        }
+        if let Some(step) = self.step {
+            data.push_str(&format!("step {step}\n"));
+        }
         if let Some(fr) = self.french {
             data.push_str(if fr { "fr\n" } else { "en\n" });
         }
@@ -321,4 +348,16 @@ fn logical_ids_survive_new_instances_and_missing_ids_never_share_a_key() {
     let unknown = audio::SessionIds::default();
     let keys = p.match_sessions("other", &[&unknown, &unknown]);
     assert_ne!(keys[0], keys[1]);
+}
+
+#[test]
+fn settings_round_trip_and_default_to_independent_controls() {
+    let old = Preferences::parse("fr\nstep 255\n");
+    assert!(!old.grouped && !old.hide_levels && old.dark.is_none() && old.step.is_none());
+    let p = Preferences::parse("light\nstep 5\ngrouped\nhide-levels\nalias session:0:app\tCall\n");
+    let restored = Preferences::parse(&p.encode());
+    assert_eq!(restored.dark, Some(false));
+    assert_eq!(restored.step, Some(5));
+    assert!(restored.grouped && restored.hide_levels);
+    assert_eq!(restored.aliases["session:0:app"], "Call");
 }

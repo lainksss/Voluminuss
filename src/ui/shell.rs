@@ -103,7 +103,9 @@ pub fn position(h: HWND, p: &mut Panel) {
         let mut dy = 96;
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         p.scale = dx.max(96) as i32;
-        if let Some((w, h)) = p.prefs.size {
+        if p.settings.is_none()
+            && let Some((w, h)) = p.prefs.size
+        {
             let limit = |span: i32| (span * 96 / p.scale - 24).max(0);
             p.prefs.size = Some((
                 w.min(limit(area.right - area.left)).max(WIDTH),
@@ -139,6 +141,7 @@ pub fn menu(h: HWND, p: &mut Panel) {
         }
         for (id, key) in [
             (1, "open"),
+            (7, "preferences"),
             (2, "refresh"),
             (3, if p.vertical { "horizontal" } else { "vertical" }),
             (5, "fr"),
@@ -165,7 +168,8 @@ pub fn menu(h: HWND, p: &mut Panel) {
         DestroyMenu(menu);
         match cmd {
             1 => post(h, OPEN),
-            2 if IsWindowVisible(h) != 0 => p.refresh(h),
+            7 => post(h, SETTINGS),
+            2 if p.watch.is_some() => p.refresh(h),
             2 => post(h, OPEN),
             3 => {
                 p.layout();
@@ -190,9 +194,12 @@ pub fn run() -> windows::core::Result<()> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let class = w!("Voluminuss.Mixer");
+        let silent = std::env::args_os().nth(1).is_some_and(|s| s == "--tray");
         let existing = FindWindowW(class, null());
         if !existing.is_null() {
-            post(existing, OPEN);
+            if !silent {
+                post(existing, OPEN);
+            }
             return Ok(());
         }
         let image = icon();
@@ -236,8 +243,10 @@ pub fn run() -> windows::core::Result<()> {
             LANGUAGE.set(p.prefs.french);
             p.vertical = p.prefs.vertical;
             p.tray = notify(h, NIM_ADD);
+            if !silent || !p.tray {
+                post(h, OPEN);
+            }
         });
-        post(h, OPEN);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if rename::handle_key(h, &msg) {

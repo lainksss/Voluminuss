@@ -150,6 +150,103 @@ fn render(dc: HDC, p: &Panel) {
         };
         let extra = p.width() - WIDTH;
         fill(0, 0, p.width() + 1, p.footer() + 47, bg);
+        if let Some(page) = &p.settings {
+            let w = p.width();
+            let active = |i: usize| p.hover.map(|(_, id)| id as usize).or(page.focus) == Some(i);
+            text(
+                18,
+                0,
+                w - 70,
+                38,
+                tr(p.notice.unwrap_or("preferences")),
+                1,
+                fg,
+                DT_LEFT,
+            );
+            button(
+                w - 28,
+                19,
+                "\u{e72b}",
+                if active(settings::BACK) { accent } else { fg },
+            );
+            for (title, top) in [
+                ("general", 32),
+                ("appearance", 132),
+                ("audio", 268),
+                ("about", 362),
+            ] {
+                text(20, top, w - 40, 24, tr(title), 3, accent, DT_LEFT);
+                if title == "about" {
+                    text(
+                        20,
+                        top,
+                        w - 40,
+                        24,
+                        concat!("Voluminuss  ", env!("CARGO_PKG_VERSION")),
+                        3,
+                        sub,
+                        DT_RIGHT,
+                    );
+                }
+            }
+            for (i, &(key, y)) in settings::ROWS.iter().enumerate() {
+                fill(14, y - 17, w - 28, 34, if active(i) { line } else { card });
+                if page.focus == Some(i) {
+                    fill(14, y - 11, 3, 22, accent);
+                }
+                text(26, y - 15, w - 146, 30, tr(key), 0, fg, DT_LEFT);
+                match i {
+                    1 | 4 | 6 => {
+                        let enabled = match i {
+                            1 => page.startup,
+                            4 => Some(!p.prefs.hide_levels),
+                            _ => Some(p.prefs.grouped),
+                        };
+                        if let Some(on) = enabled {
+                            let c = if on { accent } else { rail };
+                            circle(w - 54, y, 9, c);
+                            circle(w - 36, y, 9, c);
+                            fill(w - 54, y - 9, 18, 19, c);
+                            circle(
+                                if on { w - 36 } else { w - 54 },
+                                y,
+                                6,
+                                if on { bg } else { card },
+                            );
+                        } else {
+                            text(
+                                w - 130,
+                                y - 15,
+                                104,
+                                30,
+                                tr("unavailable"),
+                                3,
+                                sub,
+                                DT_RIGHT,
+                            );
+                        }
+                    }
+                    7 | 8 => text(w - 50, y - 14, 24, 28, "\u{e8a7}", 2, accent, DT_CENTER),
+                    _ => {
+                        text(
+                            w - 144,
+                            y - 15,
+                            94,
+                            30,
+                            settings::value(p, i),
+                            0,
+                            accent,
+                            DT_RIGHT,
+                        );
+                        text(w - 48, y - 14, 24, 28, "\u{e70d}", 2, sub, DT_CENTER);
+                    }
+                }
+            }
+            for f in fonts {
+                DeleteObject(f);
+            }
+            return;
+        }
         button(
             326 + extra,
             17,
@@ -312,31 +409,35 @@ fn render(dc: HDC, p: &Panel) {
             let (knob_x, knob_y) = if t.vertical {
                 fill(x - 2, y, 4, t.len, rail);
                 fill(x - 2, y + t.len - d, 4, d, color);
-                text(
-                    x - 34,
-                    p.footer() - 66,
-                    68,
-                    24,
-                    &format!("{level}%"),
-                    0,
-                    fg,
-                    DT_CENTER,
-                );
+                if !p.prefs.hide_levels {
+                    text(
+                        x - 34,
+                        p.footer() - 66,
+                        68,
+                        24,
+                        &format!("{level}%"),
+                        0,
+                        fg,
+                        DT_CENTER,
+                    );
+                }
                 (x, y + t.len - d)
             } else {
                 fill(x, y - 2, t.len, 4, rail);
                 fill(x, y - 2, d, 4, color);
                 let right = if slot == 0 { 370 } else { 316 };
-                text(
-                    right + extra - 38,
-                    y - 14,
-                    38,
-                    28,
-                    &format!("{level}"),
-                    0,
-                    fg,
-                    DT_CENTER,
-                );
+                if !p.prefs.hide_levels {
+                    text(
+                        right + extra - 38,
+                        y - 14,
+                        38,
+                        28,
+                        &format!("{level}%"),
+                        0,
+                        fg,
+                        DT_CENTER,
+                    );
+                }
                 (x + d, y)
             };
             circle(

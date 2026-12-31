@@ -1,7 +1,9 @@
 mod paint;
 mod prefs;
 mod rename;
+mod settings;
 mod shell;
+const SETTINGS: u32 = WM_APP + 5;
 use crate::{
     audio,
     command::{Change, Percent},
@@ -47,6 +49,8 @@ fn tr(key: &str) -> &'static str {
 
 #[derive(Default)]
 struct Panel {
+    settings: Option<settings::Page>,
+    siblings: Vec<(usize, audio::Channel)>,
     editor: Option<rename::Editor>,
     watch: Option<Watch>,
     channels: Vec<audio::Channel>,
@@ -100,6 +104,9 @@ impl Panel {
         self.prefs.size.map_or(WIDTH, |s| s.0)
     }
     fn min_height(&self) -> i32 {
+        if self.settings.is_some() {
+            return HEIGHT;
+        }
         if self.vertical { 398 } else { 274 }
     }
     fn toggle_size(&mut self, h: HWND) {
@@ -122,6 +129,9 @@ impl Panel {
         }
     }
     fn footer(&self) -> i32 {
+        if self.settings.is_some() {
+            return self.prefs.size.map_or(HEIGHT, |s| s.1.max(HEIGHT)) - 46;
+        }
         if let Some((_, height)) = self.prefs.size {
             return height.max(self.min_height()) - 46;
         }
@@ -181,10 +191,40 @@ impl Panel {
             (32, t.y)
         }
     }
+    fn release_audio(&mut self) {
+        self.watch = None;
+        self.icons = Vec::new();
+        self.channels = Vec::new();
+        self.siblings = Vec::new();
+        self.session_keys = Vec::new();
+        self.levels = Vec::new();
+    }
+    fn group(&mut self) {
+        let mut rows = std::collections::BTreeMap::new();
+        for (index, ch) in std::mem::take(&mut self.channels).into_iter().enumerate() {
+            if index == 0 {
+                self.channels.push(ch);
+                continue;
+            }
+            let id = format!("group:{}", prefs::key(&ch));
+            let row = *rows.entry(id.clone()).or_insert(self.channels.len());
+            if row == self.channels.len() {
+                self.channels.push(ch);
+                self.session_keys.push(id);
+            } else {
+                self.siblings.push((row, ch));
+            }
+        }
+    }
     fn read(&mut self) {
         self.levels.clear();
         self.levels
             .extend(self.channels.iter().map(|c| c.read().ok()));
+        for (row, ch) in &self.siblings {
+            self.levels[*row] = self.levels[*row]
+                .zip(ch.read().ok())
+                .map(|((v, m), (other, mute))| (v.max(other), m && mute));
+        }
     }
     fn refresh(&mut self, h: HWND) {
         if self.dragging {
@@ -196,18 +236,27 @@ impl Panel {
         self.channels = audio::enumerate(Some(&mut watch)).unwrap_or_default();
         self.watch = Some(watch);
         self.count = 0;
+        let mut hidden_apps = std::collections::BTreeSet::new();
         let mut index = 0;
         self.channels.retain(|c| {
             index += 1;
             if index == 1 {
                 return true;
             }
-            let hidden = self.prefs.hidden.contains(&prefs::key(c));
-            self.count += usize::from(hidden);
+            let app = prefs::key(c);
+            let hidden = self.prefs.hidden.contains(&app);
+            if hidden && (!self.prefs.grouped || hidden_apps.insert(app)) {
+                self.count += 1;
+            }
             hidden == self.hidden
         });
         let (keys, migrated) = self.prefs.session_keys(&self.channels);
         self.session_keys = keys;
+        self.siblings.clear();
+        if self.prefs.grouped {
+            self.session_keys.truncate(1);
+            self.group();
+        }
         if migrated {
             self.save();
         }
@@ -223,7 +272,16 @@ impl Panel {
     fn change(&mut self, change: Change) {
         if let Some(ch) = self.channels.get(self.focus) {
             self.error = ch.apply(change).is_err();
-            self.levels[self.focus] = ch.read().ok();
+            if self.siblings.is_empty() {
+                self.levels[self.focus] = ch.read().ok();
+            } else {
+                for (row, member) in &self.siblings {
+                    if *row == self.focus {
+                        self.error |= member.apply(change).is_err();
+                    }
+                }
+                self.read();
+            }
         }
     }
     fn mute(&mut self) {
@@ -234,6 +292,9 @@ impl Panel {
     // Only button highlights depend on pointer position. Keep the button
     // center so crossing empty space or moving within one button is free.
     fn highlight(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        if self.settings.is_some() {
+            return settings::hit(self, x, y).map(|id| (0, id as i32));
+        }
         let right = self.width() - 28;
         let near = |cx: i32, cy: i32| (x - cx).abs() <= 15 && (y - cy).abs() <= 15;
         for (cx, cy, enabled) in [
@@ -317,6 +378,7 @@ impl Panel {
             return;
         }
         match key {
+            VK_OEM_COMMA => post(h, SETTINGS),
             VK_F2 => rename::edit_channel(h, self, self.focus),
             VK_F11 => self.toggle_size(h),
             VK_ESCAPE => post(h, DISMISS),
@@ -328,7 +390,9 @@ impl Panel {
                     } else {
                         1
                     };
-                    self.change(Change::Volume(Percent::bounded(*v as i32 + step)));
+                    self.change(Change::Volume(Percent::bounded(
+                        *v as i32 + step * i32::from(self.prefs.step.unwrap_or(1)),
+                    )));
                 }
             }
             VK_TAB if !self.channels.is_empty() => {
@@ -370,7 +434,7 @@ impl Panel {
         }
         if y > self.footer() {
             if x > self.width() - 50 {
-                shell::menu(h, self)
+                post(h, SETTINGS)
             } else {
                 shell::settings();
             }
@@ -523,10 +587,25 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                     paint::draw(h, &p);
                     return Some(0);
                 }
-                OPEN => {
-                    p.dark = paint::dark();
-                    p.hidden = false;
-                    p.refresh(h);
+                OPEN | SETTINGS => {
+                    rename::finish(h, &mut p, false);
+                    p.dark = p.prefs.dark.unwrap_or_else(paint::dark);
+                    p.hover = None;
+                    p.notice = None;
+                    p.dragging = false;
+                    p.pending = false;
+                    if GetCapture() == h {
+                        ReleaseCapture();
+                    }
+                    if msg == SETTINGS {
+                        p.release_audio();
+                        p.settings = Some(settings::Page::open());
+                    } else {
+                        if p.settings.take().is_none() {
+                            p.hidden = false;
+                        }
+                        p.refresh(h);
+                    }
                     shell::position(h, &mut p);
                     ShowWindow(h, SW_SHOWNORMAL);
                     SetForegroundWindow(h);
@@ -544,11 +623,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                         ReleaseCapture();
                     }
                     ShowWindow(h, SW_HIDE);
-                    p.watch = None;
-                    p.icons = Vec::new();
-                    p.channels = Vec::new();
-                    p.session_keys = Vec::new();
-                    p.levels = Vec::new();
+                    p.settings = None;
+                    p.release_audio();
                     return Some(0);
                 }
                 TRAY => match l as u32 {
@@ -566,6 +642,13 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                         p.read()
                     }
                 }
+                WM_KEYDOWN if p.settings.is_some() => settings::key(h, &mut p, w as u16),
+                WM_LBUTTONDOWN if p.settings.is_some() => {
+                    if let Some(row) = settings::hit(&p, x, y) {
+                        settings::activate(h, &mut p, row)
+                    }
+                }
+                WM_MOUSEWHEEL | WM_RBUTTONUP if p.settings.is_some() => return Some(0),
                 WM_KEYDOWN => p.key(h, w as u16),
                 WM_LBUTTONDOWN if p.editor.is_some() => {
                     let right = p.width() - x;
@@ -576,8 +659,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: usize, l: isize) -> is
                 WM_LBUTTONDOWN => p.click(h, x, y),
                 WM_RBUTTONUP if p.editor.is_none() => rename::context(h, &mut p, x, y),
                 WM_MOUSEWHEEL => p.scroll(if ((w >> 16) as i16) > 0 { -1 } else { 1 }),
-                WM_SETTINGCHANGE | WM_THEMECHANGED if p.watch.is_some() => {
-                    p.dark = paint::dark();
+                WM_SETTINGCHANGE | WM_THEMECHANGED if p.watch.is_some() || p.settings.is_some() => {
+                    p.dark = p.prefs.dark.unwrap_or_else(paint::dark);
                 }
                 WM_MOUSEMOVE => {
                     let hover = p.highlight(x, y);
@@ -767,6 +850,19 @@ fn filtering_preserves_live_levels() -> windows::core::Result<()> {
         assert!(p.channels.len() > 1);
         let id = prefs::key(&p.channels[1]);
         let before = p.levels[1];
+        let sessions = p.session_keys.clone();
+        p.prefs.grouped = true;
+        p.refresh(null_mut());
+        assert_eq!(p.channels.len() + p.siblings.len(), sessions.len());
+        assert!(
+            p.session_keys[1..]
+                .iter()
+                .all(|id| id.starts_with("group:"))
+        );
+        assert_eq!(p.session_keys[0], sessions[0]);
+        p.prefs.grouped = false;
+        p.refresh(null_mut());
+        assert_eq!(p.session_keys, sessions);
         p.prefs.toggle(id.clone());
         p.refresh(null_mut());
         assert!(p.channels.iter().skip(1).all(|ch| prefs::key(ch) != id));

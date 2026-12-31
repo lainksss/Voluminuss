@@ -1,4 +1,4 @@
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub struct Percent(u8);
 
 impl Percent {
@@ -10,7 +10,7 @@ impl Percent {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Change {
     Volume(Percent),
     Mute(bool),
