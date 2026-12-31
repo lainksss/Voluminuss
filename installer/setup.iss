@@ -25,6 +25,7 @@ OutputDir=..\target\dist
 OutputBaseFilename={#Product}-{#Version}-x64-Setup
 Compression=lzma2/max
 SolidCompression=yes
+SetupIconFile=..\assets\Voluminuss.ico
 WizardStyle=modern
 RestartApplications=no
 CloseApplications=no

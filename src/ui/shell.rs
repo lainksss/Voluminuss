@@ -29,30 +29,6 @@ pub fn notify(h: HWND, action: u32) -> bool {
     }
 }
 
-fn icon() -> HICON {
-    let mut pixels = [0u32; 32 * 32];
-    for (i, pixel) in pixels.iter_mut().enumerate() {
-        let x = i % 32;
-        let y = i / 32;
-        let height = [5, 10, 14, 8, 4][(x / 7).min(4)];
-        if x % 7 < 4 && (16 - height..16 + height).contains(&y) {
-            *pixel = 0xff46bcaa;
-        }
-    }
-    // SAFETY: 32 rows of a 1-bit AND mask and 32-bit BGRA color data.
-    unsafe {
-        CreateIcon(
-            null_mut(),
-            32,
-            32,
-            1,
-            32,
-            [0u8; 128].as_ptr(),
-            pixels.as_ptr().cast(),
-        )
-    }
-}
-
 fn constrain(area: &RECT, (x, y): (i32, i32), width: i32, height: i32) -> (i32, i32) {
     (
         x.clamp(area.left, (area.right - width).max(area.left)),
@@ -190,7 +166,7 @@ pub fn menu(h: HWND, p: &mut Panel) {
 
 pub fn run() -> windows::core::Result<()> {
     // SAFETY: The class, message loop and all UI state belong to this thread.
-    // The window and tray share an owned icon until message processing ends.
+    // The window and tray use a shared resource icon until message processing ends.
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let class = w!("Voluminuss.Mixer");
@@ -202,10 +178,21 @@ pub fn run() -> windows::core::Result<()> {
             }
             return Ok(());
         }
-        let image = icon();
+        let instance = GetModuleHandleW(null());
+        let image = LoadImageW(
+            instance,
+            102usize as *const u16,
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_SHARED,
+        );
+        if image.is_null() {
+            return Err(windows::core::Error::from_thread());
+        }
         let wc = WNDCLASSW {
             lpfnWndProc: Some(procedure),
-            hInstance: GetModuleHandleW(null()),
+            hInstance: instance,
             hIcon: image,
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             lpszClassName: class,
@@ -258,7 +245,6 @@ pub fn run() -> windows::core::Result<()> {
         PANEL.with(|p| *p.borrow_mut() = Panel::default());
 
         UnregisterClassW(class, wc.hInstance);
-        DestroyIcon(image);
     }
     Ok(())
 }
